@@ -4,6 +4,23 @@
   <img src="assets/fragevolab-logo.png" alt="FragEvoLab logo" width="670">
 </p>
 
+<p align="center">
+  <a href="https://github.com/Kirill-K-ITMO/FragEvoLab/tree/v3.1.4"><img src="https://img.shields.io/badge/version-3.1.4-285943" alt="Version 3.1.4"></a>
+  <a href="#1-requirements"><img src="https://img.shields.io/badge/Python-3.12-3776AB" alt="Python 3.12"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-285943" alt="MIT license"></a>
+</p>
+
+<p align="center"><strong>Evolutionary molecular generation guided by target and off-target docking.</strong></p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#2-windows-installation">Windows</a> ·
+  <a href="#3-linux-installation">Linux</a> ·
+  <a href="#8-configuring-evolution-in-json">Configuration</a> ·
+  <a href="#12-result-locations">Results</a> ·
+  <a href="docs/references.md">Scientific references</a> ·
+  <a href="#citation-and-provenance-files">Citation</a>
+</p>
 
 FragEvoLab generates small molecules through evolutionary search and evaluates them using AutoDock Vina docking. Input structures are supplied as SMILES. The program builds a BRICS fragment bank, modifies molecules through atom-level and fragment-level mutations, assembles new structures, and selects candidates using a single scalar fitness function.
 
@@ -11,7 +28,60 @@ Features include multiple targets and off-targets, manually specified mutation p
 
 This is a pre-release research build. The Vina score is a computational search criterion, not a measured activity, Ki, or demonstration of selectivity. The program does not prepare receptors, remove bound ligands from receptors, or model metabolism. Users must supply prepared receptors and appropriate docking boxes.
 
+## At a glance
+
+| Component | Role |
+| --- | --- |
+| Input | Seed molecules as SMILES, prepared PDBQT receptors and docking boxes |
+| Molecular search | BRICS fragments, atom-level and fragment-level mutations, and assembly |
+| Evaluation | AutoDock Vina docking against configured targets and off-targets |
+| Selection | One scalar fitness function with configurable target aggregation and off-target penalties |
+| Run control | Configurable mutation probabilities, adaptive weights, caches and generation checkpoints |
+| Output | HTML reports, CSV/JSON candidate tables, docking artifacts and saved run state |
+
+```mermaid
+flowchart LR
+    A[Seed SMILES] --> B[BRICS-based evolutionary search]
+    B --> C[Ligand preparation and docking]
+    R[Prepared receptors and docking boxes] --> C
+    C --> D[Scalar fitness and selection]
+    D --> E[Next generation]
+    E --> B
+```
+
+## Quick start
+
+1. Get the code from the [v3.1.4 snapshot](https://github.com/Kirill-K-ITMO/FragEvoLab/tree/v3.1.4), or clone that version:
+
+   ```bash
+   git clone --branch v3.1.4 --depth 1 https://github.com/Kirill-K-ITMO/FragEvoLab.git
+   cd FragEvoLab
+   ```
+
+   Without Git, download the [source ZIP](https://github.com/Kirill-K-ITMO/FragEvoLab/archive/refs/tags/v3.1.4.zip) and extract it. Run commands from the folder containing `main.py`.
+
+2. Install **Python 3.12**, the Python dependencies and an external **AutoDock Vina** executable. Follow the [Windows](#2-windows-installation) or [Linux](#3-linux-installation) instructions below. Set the executable path in `app_settings.json`.
+3. Review `evolution_settings.json` and `cpu_settings.json`. A short technical-check configuration is shown in [section 8](#8-configuring-evolution-in-json); choose the population size and generation count before starting.
+4. Check the bundled inputs, then open the menu. On Windows, use PowerShell:
+
+   ```powershell
+   .\.venv\Scripts\python.exe main.py --check --config evolution_settings.json --seeds data/ligands.csv
+   .\.venv\Scripts\python.exe main.py
+   ```
+
+   Run the second command after the check succeeds. On Linux, substitute `./.venv/bin/python` for `.\.venv\Scripts\python.exe`.
+
+5. In the main menu choose **21** for evolutionary generation, then **3** for a new run. Review the settings and confirm. Open the saved `report.html` to inspect the results; see [result locations](#12-result-locations) for the tables and checkpoint.
+
+### Bundled technical example
+
 The package includes source code, automated tests, and verification scripts. A runnable technical example with 40 ligands, prepared JAK1/JAK2 receptors and box configurations is included in [data](data/README.md). Before a calculation, install the dependencies and Vina, supply your data, and configure evolution. The supplied `evolution_settings.json` selects `JAK1_3EYG` as the target and `JAK2_6BBV` as the off-target. The matching inputs are already in `data/`. To use other receptors, replace these names and supply matching receptor and box files.
+
+The example checks the workflow; it is not an activity or selectivity benchmark. See [input provenance](docs/test_data.md) and [technical verification](docs/testing.md). For reproducible work, retain the tagged version, environment, settings and input files used for the calculation.
+
+### Detailed guide
+
+[Requirements](#1-requirements) · [Molecule CSV](#5-exact-molecule-table-format) · [Receptors and boxes](#6-receptors-and-docking-box-configurations) · [CPU budget](#7-cpu-budget-and-parallel-jobs) · [Fitness](#82-fitness-calculation) · [Menu workflow](#9-first-run-using-the-menu) · [CLI](#10-running-without-the-menu) · [Resume](#11-generations-stopping-and-resuming) · [Offline reweighting](#13-reweighting-scores-without-new-docking) · [Testing](#tests-and-technical-verification)
 
 ## 1. Requirements
 
@@ -23,7 +93,9 @@ The package includes source code, automated tests, and verification scripts. A r
 
 VS Code provides an editor and terminal; it does not install Python or Vina. Run the commands below from the extracted project root containing `main.py`. Do not copy `.venv` between computers: recreate the environment.
 
-## 2. Windows installation using VS Code
+## 2. Windows installation
+
+VS Code is optional; the commands can also be run in a standalone PowerShell terminal.
 
 1. Install Python 3.12 for Windows. Enable the options to add Python to PATH and install Python Launcher, if available.
 2. Extract the project, for example to `C:\FragEvoLab`.
@@ -502,7 +574,7 @@ The cache distinguishes input structures and preparation/docking parameters, not
 
 Do not delete the cache during a calculation. Cleaning it after completion does not remove the input CSV, but may require recalculation. Deleting `output/` destroys reports, checkpoints, and saved artifacts; back up results before cleanup.
 
-## Tests in the full working build
+## Tests and technical verification
 
 Install test dependencies and run:
 
