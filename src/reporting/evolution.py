@@ -1,7 +1,8 @@
-from src.reporting.branding import brand_html
 """Offline HTML/SVG evidence report. No CDN, browser network or executable input."""
+from src.reporting.branding import brand_html
 from html import escape
 from collections import Counter
+from itertools import islice
 import math
 from statistics import mean
 from rdkit import Chem, DataStructs
@@ -12,7 +13,7 @@ def esc(value):
     return escape(str(value), quote=True)
 
 def fmt(value):
-    return f'{value:.3f}' if isinstance(value, (float,int)) and not isinstance(value,bool) else esc(value if value is not None else 'no data')
+    return f'{value:.3f}' if isinstance(value, float) else esc(value if value is not None else 'no data')
 
 def table(headers, rows):
     return '<div class="scroll"><table><thead><tr>'+''.join('<th>'+esc(x)+'</th>' for x in headers)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+fmt(x)+'</td>' for x in row)+'</tr>' for row in rows)+'</tbody></table></div>'
@@ -30,7 +31,10 @@ def line_chart(title, series, x_label='Generation'):
     for i in range(5):
         y=ymin+(ymax-ymin)*i/4
         svg+=f'<line x1="75" x2="675" y1="{py(y):.2f}" y2="{py(y):.2f}" stroke="#dfe6ed"/><text x="65" y="{py(y)+4:.2f}" text-anchor="end">{y:.2f}</text>'
-    for x in sorted(set(xs))[::max(1,len(set(xs))//10)]:
+    # Plateaus may compress a long interval into two points. Space ticks by
+    # evaluation number rather than indexing the remaining points.
+    left, right = min(xs), max(xs)
+    for x in sorted({round(left + i * (right - left) / 8) for i in range(9)}):
         svg+=f'<text x="{px(x):.2f}" y="255" text-anchor="middle">{x}</text>'
     colors=['#087e8b','#d75f26','#7055ad','#257a3e','#b52c65']
     legend=''
@@ -41,7 +45,8 @@ def line_chart(title, series, x_label='Generation'):
                 if segment: svg+=f'<polyline points="{" ".join(segment)}" fill="none" stroke="{color}" stroke-width="2"/>'
                 segment=[]; continue
             segment.append(f'{px(x):.2f},{py(y):.2f}')
-            svg+=f'<circle cx="{px(x):.2f}" cy="{py(y):.2f}" r="3" fill="{color}"><title>{esc(name)}: G{x}, {y:.4f}</title></circle>'
+            if len(values) <= 80 or x == values[-1][0]:
+                svg+=f'<circle cx="{px(x):.2f}" cy="{py(y):.2f}" r="3" fill="{color}"><title>{esc(name)}: {esc(x_label)} {x}, {y:.4f}</title></circle>'
         legend+=f'<span style="color:{color}">{esc(name)}</span> '
     return '<section><h2>'+esc(title)+'</h2><p>'+legend+'</p>'+svg+f'<text x="375" y="282" text-anchor="middle">{esc(x_label)}</text></svg></section>'
 
@@ -66,6 +71,78 @@ def diversity(smiles):
     distances=[1-DataStructs.TanimotoSimilarity(a,b) for i,a in enumerate(fps) for b in fps[:i]]
     return mean(distances) if distances else None
 
+
+def _archive_curve(curve, field):
+    """Keep both ends of each plateau without emitting a marker per evaluation."""
+    points = []
+    for row in curve:
+        point = row['evaluation'], row[field]
+        if len(points) >= 2 and points[-2][1] == points[-1][1] == point[1]:
+            points[-1] = point
+        else:
+            points.append(point)
+    return points
+
+
+def _benchmark_sections(report):
+    benchmark = report.get('benchmark')
+    if not benchmark:
+        return []
+    config = report['config']
+    limit = config.get('max_evaluations')
+    sections = [
+        '<section><h2>Search efficiency</h2>'
+        f'<p>Parent selection: <b>{esc(config.get("selection_mode", "fitness"))}</b> · '
+        f'Evaluation limit: <b>{esc(limit) if limit is not None else "unlimited"}</b></p>'
+        + table(['Evaluations', 'Complete', 'Feasible', 'Best fitness', 'Top 10 mean', 'Top 10 AUC'],
+                [[benchmark.get(key) for key in ('evaluations', 'complete_evaluations',
+                  'feasible_evaluations', 'best_fitness', 'mean_top10', 'auc_top10')]])
+        + '<p>Each unique structure counts once at its first evaluation, including seeds and failed '
+          'evaluations. Only complete, feasible results enter the ranking.</p>'
+        + ('<p>Top 10 AUC averages the archive top 10 mean at every evaluation from '
+           f'{esc(benchmark["auc_start_evaluation"])} through {esc(benchmark["evaluations"])} inclusive.</p>'
+           if benchmark.get('auc_start_evaluation') is not None else
+           '<p>Top 10 metrics require ten complete, feasible structures.</p>')
+        + '</section>'
+    ]
+    curve = benchmark.get('curve', [])
+    if curve:
+        sections.append(line_chart('Archive fitness by evaluation', [
+            ('Best fitness', _archive_curve(curve, 'best_fitness')),
+            ('Top 10 mean', _archive_curve(curve, 'mean_top10')),
+        ], x_label='Unique evaluations'))
+
+    operators = benchmark.get('operator_statistics', {})
+    if operators:
+        def reasons(counts):
+            return ', '.join(f'{key} ({n})' for key, n in sorted(counts.items())) or '—'
+
+        sections.append(
+            '<section><h2>Operator outcomes</h2>'
+            '<p>Calls and products count individual steps. An attempt counts once for each distinct '
+            'operator it used. Evaluated and improved count single-step comparisons with a recorded reward.</p>'
+            + table(['Operator', 'Calls', 'Products', 'Attempts', 'Accepted', 'Evaluated', 'Improved',
+                     'Attempt rejections', 'Step failures'],
+                    [(name, *(stats[key] for key in ('calls', 'products', 'attempts', 'accepted',
+                                                     'evaluated', 'improved')),
+                      reasons(stats['rejection_reasons']), reasons(stats['failure_reasons']))
+                     for name, stats in sorted(operators.items())])
+            + '</section>')
+    return sections
+
+
+def _timing_section(generations):
+    fields = ('generation_s', 'preparation_s', 'docking_s', 'evaluation_s')
+    rows = [(g['generation'], *(g['timings'].get(k) for k in fields))
+            for g in generations if g.get('timings')]
+    if not rows:
+        return ''
+    return ('<section><h2>Stage times</h2><p>Elapsed time in seconds. Evaluation includes '
+            'preparation and docking.</p>'
+            + table(['Generation', 'Candidate generation', 'Preparation', 'Docking', 'Evaluation'], rows)
+            + '</section>')
+
+
 def write_report(report, path):
     generations=report.get('generations',[])
     proteins=[p['name'] if isinstance(p,dict) else p for p in report['config']['targets']+report['config'].get('off_targets',[])]
@@ -78,11 +155,13 @@ def write_report(report, path):
         complete.append((n,sum(bool(r['score'].get('complete')) for r in rows)))
         feasible.append((n,sum(bool(r['score'].get('feasible')) for r in rows)))
         caches.append((n,g['cache_hits']));dockings.append((n,g['new_dockings']))
-    sections=[line_chart('Fitness: higher is better',[('Best fitness',best),('Mean fitness',avg)]),
+    sections = _benchmark_sections(report)
+    sections += [line_chart('Population fitness by generation (all complete scores)',[('Best fitness',best),('Mean fitness',avg)]),
         line_chart('Diversity: mean 1 - Tanimoto similarity',[('Morgan r=2, 2048 bits',div)]),
         '<p>Diversity: up to 200 unique structures per generation, ordered by SMILES; for larger populations this is a sample estimate. Undefined for a single structure.</p>',
         line_chart('Complete and feasible candidates',[('Complete docking results',complete),('Target thresholds satisfied',feasible)]),
-        line_chart('Calculations and cache',[('New docking calculations',dockings),('Cache hits',caches)])]
+        line_chart('Calculations and cache',[('New docking calculations',dockings),('Cache hits',caches)]),
+        _timing_section(generations)]
     energy=[]
     for p in proteins:
         series=[]
@@ -91,9 +170,24 @@ def write_report(report, path):
             series.append((g['generation'],mean(vals) if vals else None))
         energy.append((p,series))
     sections.append(line_chart('Mean docking score, kcal/mol',energy))
-    sections.append(bars('Generation attempt outcomes',sorted(Counter(a['status'] for a in report.get('attempts',[])).items())))
+    benchmark = report.get('benchmark', {})
+    if 'attempt_statuses' in benchmark:
+        sections.append(bars('Seed input outcomes', sorted(benchmark['seed_statuses'].items())))
+        sections.append(bars('Generation attempt outcomes', sorted(benchmark['attempt_statuses'].items())))
+    else:
+        sections.append(bars('Generation attempt outcomes',sorted(Counter(a['status'] for a in report.get('attempts',[])).items())))
     reasons=Counter(e.get('reason',e.get('status')) for a in report.get('attempts',[]) for e in a.get('events',[]) if e.get('reason') or e.get('status')!='product')
     sections.append(bars('Operator rejection reasons',sorted((k,v) for k,v in reasons.items() if k)))
+    rejected = (a for a in report.get('attempts', []) if a['status'] != 'valid')
+    preview = list(islice(rejected, 25))
+    if preview:
+        sections.append(
+            f'<section><details><summary>Rejected attempts (showing the first {len(preview)})</summary>'
+            + table(['Generation', 'Origin', 'Parent', 'Input or product', 'Operators in order', 'Outcome'],
+                    [(a.get('generation'), a.get('origin', 'seed'), a.get('parent'), a.get('product') or a.get('input'),
+                      ' → '.join(e.get('operator', '') for e in a.get('events', [])), a['status'])
+                     for a in preview])
+            + '<p>See report.json for the complete attempt history.</p></details></section>')
     records=report.get('fragments',{}).get('records',{})
     ordered=sorted(records.items(),key=lambda x:(-x[1]['evaluated'],-x[1]['weight'],x[0]))
     sections.append('<section><h2>Fragment weight history</h2><p>The top 10 fragments by evaluated replacement count are shown. A weight is not a probability of activity.</p>'+line_chart('Adaptive weights',[(f'F{i}',[(g['generation'],g.get('fragment_weights',{}).get(key)) for g in generations]) for i,(key,r) in enumerate(ordered[:10],1)])+'</section>')

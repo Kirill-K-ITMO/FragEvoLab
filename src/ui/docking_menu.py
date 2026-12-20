@@ -1,4 +1,5 @@
 """One ordinary docking workflow; selections never modify the user's CSV."""
+from datetime import datetime
 from src.preparation.inputs import read_ligand_rows
 from src.core.calculation_cache import molecule_identity
 
@@ -54,7 +55,7 @@ def docking_menu(app, console):
     workers = int(console.input("Concurrent jobs [4], within the CPU budget: ").strip() or 4)
     if min(exhaustiveness, workers) < 1:
         raise ValueError("Exhaustiveness and the job count must be positive")
-    force = console.input("Overwrite docking results? (yes/no): ").strip().lower() in ("да", "yes", "y", "д")
+    force = console.input("Recompute cached docking results? (yes/no): ").strip().lower() in ("да", "yes", "y", "д")
     from src.core.preflight import check_run, display
     readiness = check_run(app.project_root, proteins=selected, rows=checked,
                           exhaustiveness=exhaustiveness, num_workers=workers, docker=app.docker)
@@ -66,7 +67,6 @@ def docking_menu(app, console):
         return
     from src.ui.progress import WorkProgress
     prepared = {}
-    selected_smiles = {}
     selected_metadata = {}
     failures = []
     with WorkProgress("Ligand preparation", len(checked)) as progress:
@@ -80,8 +80,7 @@ def docking_menu(app, console):
                     suffix += 1
                     label = f"{i:04d}_{suffix}_{name}"
                 prepared[label] = record["path"]
-                selected_smiles[label] = smiles
-                selected_metadata[label] = {"input_name": name, "selection_row_id": i}
+                selected_metadata[label] = {"input_name": name, "selection_row_id": i, "smiles": smiles}
             except Exception as error:
                 failures.append((name, str(error)))
             finally:
@@ -90,16 +89,22 @@ def docking_menu(app, console):
         console.print(f"Preparation failed for {name}: {error}", markup=False)
     if not prepared:
         raise ValueError("No prepared ligands")
-    exp_id = app.database.add_experiment(name=f"Docking {len(prepared)}x{len(selected)}",
-        user_params={"exhaustiveness":exhaustiveness,"workers":workers,"proteins":selected,
-                     "molecules":checked}, description="Unified docking workflow")
+    started_at = datetime.now()
     results = app.docker.run_docking(proteins=selected, ligand_paths=prepared,
-        exhaustiveness=exhaustiveness, num_workers=workers, force=force)
-    for name, proteins_data in results.items():
-        for row in proteins_data.values():
-            row["smiles"] = selected_smiles[name]
-            row.update(selected_metadata[name])
-    app.docker._save_results_json()
+        exhaustiveness=exhaustiveness, num_workers=workers, force=force,
+        ligand_metadata=selected_metadata)
+    completed = sum(len(values) for values in results.values())
+    requested = len(checked) * len(selected)
+    if not completed:
+        console.print("Docking failed for all pairs. Previous results were retained.")
+        return
+    if completed < requested:
+        console.print(f"Partial results: {completed} of {requested} requested pairs succeeded.")
+    exp_id = app.database.add_experiment(name=f"Docking {completed}/{requested} pairs",
+        user_params={"exhaustiveness":exhaustiveness,"workers":workers,"proteins":selected,
+                     "molecules":checked, "completed_pairs":completed, "requested_pairs":requested,
+                     "preparation_failures":failures}, description="Unified docking workflow",
+        started_at=started_at)
     app._save_results_to_db(exp_id, results, exhaustiveness)
     app.database.finish_experiment(exp_id)
     if console.input("Generate reports? (yes/no): ").strip().lower() in ("да", "yes", "y", "д"):

@@ -1,9 +1,9 @@
 """Validated, JSON-serializable settings. Energies are in kcal/mol."""
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, replace
 import math
 
 def finite(value, name, minimum=None):
-    if not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ValueError(f"{name} must be finite")
     if minimum is not None and value < minimum:
         raise ValueError(f"{name} must be >= {minimum}")
@@ -25,7 +25,7 @@ class ProteinSpec:
     scale: float = 1.0
 
     def validate(self, off=False):
-        if not self.name or any(c in self.name for c in "/\\") or self.name in (".", ".."):
+        if not isinstance(self.name, str) or not self.name.strip() or any(c in self.name for c in "/\\") or self.name in (".", ".."):
             raise ValueError("Protein name must be a file stem")
         finite(self.weight, "weight", 0)
         finite(self.offset, "offset")
@@ -69,8 +69,22 @@ class EvolutionConfig:
     num_workers: int = 3
     force_preparation: bool = False
     force_docking: bool = False
+    max_evaluations: int | None = None
+    selection_mode: str = "fitness"
+
+    def effective(self):
+        """Keep random controls free of indirect fitness feedback."""
+        self.validate()
+        if self.selection_mode == "random":
+            return replace(self, adaptive_fragments=False, adaptive_operators=False, elite_fraction=0.0)
+        return self
 
     def validate(self):
+        if self.max_evaluations is not None and (
+                type(self.max_evaluations) is not int or self.max_evaluations < 1):
+            raise ValueError("max_evaluations must be a positive integer or null")
+        if self.selection_mode not in ("fitness", "random"):
+            raise ValueError("selection_mode must be fitness or random")
         for name in ("adaptive_fragments", "adaptive_operators", "force_preparation", "force_docking"):
             if not isinstance(getattr(self,name),bool): raise ValueError(f"{name} must be boolean")
         if not self.targets:
@@ -118,5 +132,7 @@ class EvolutionConfig:
     def from_dict(cls, values):
         values = dict(values)
         for key in ("targets", "off_targets"):
+            if key in values and not isinstance(values[key], list):
+                raise ValueError(f"{key} must be a list")
             values[key] = [ProteinSpec(**p) if isinstance(p, dict) else ProteinSpec(p) for p in values.get(key, [])]
         return cls(**values).validate()

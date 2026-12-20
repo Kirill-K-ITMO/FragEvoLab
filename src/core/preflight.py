@@ -47,7 +47,7 @@ def _probe_directory(path):
 
 def check_run(root, *, config=None, seeds=None, resume=None, proteins=None,
               rows=None, exhaustiveness=8, num_workers=4, docker=None,
-              dependencies=True):
+              dependencies=True, replicate_seeds=None):
     """Check selected inputs and effective Vina options, using production validators.
 
     Invalid evolutionary seeds are reported as excluded, as in the engine. If all
@@ -61,7 +61,11 @@ def check_run(root, *, config=None, seeds=None, resume=None, proteins=None,
         return report
     if config is not None:
         try:
-            config.validate()
+            config = config.effective()
+            if replicate_seeds is not None:
+                report.summary['Replicates'] = len(replicate_seeds)
+            report.summary['Evaluation limit per run'] = config.max_evaluations or 'unlimited'
+            report.summary['Selection mode'] = config.selection_mode
             proteins = config.proteins
             exhaustiveness, num_workers = config.exhaustiveness, config.num_workers
             report.summary.update({'Targets': ', '.join(p.name for p in config.targets),
@@ -90,22 +94,33 @@ def check_run(root, *, config=None, seeds=None, resume=None, proteins=None,
         except Exception as error:
             report.errors.append(f'Vina/CPU: {error}. Check app_settings.json, cpu_settings.json, and the Vina executable.')
     if docker is not None:
+        if replicate_seeds is not None:
+            from src.evolution.series import validate_series_docking
+            try:
+                validate_series_docking(config, docker, replicate_seeds)
+            except (OSError, ValueError) as error:
+                report.errors.append(str(error))
         report.summary.update({'Vina': docker.vina_version, 'Exhaustiveness': exhaustiveness,
             'CPU budget': docker.cpu_pool.total, 'Maximum CPU threads per Vina job': docker.cpu,
             'Concurrent jobs (upper limit)': min(num_workers, docker.cpu_pool.total)})
         from src.core.calculation_cache import validate_pdbqt
         if not proteins:
             report.errors.append('No receptors selected.')
+        available = {p.stem for p in (root/'data'/'proteins').glob('*.pdbqt') if p.is_file()}
         for name in proteins or []:
             try:
                 if not isinstance(name,str) or Path(name).name != name or any(c in name for c in '/\\'):
                     raise ValueError('A receptor name must be a filename stem without a path or extension')
                 receptor = root/'data'/'proteins'/f'{name}.pdbqt'
+                if name not in available:
+                    raise ValueError(f'Missing receptor {name}.pdbqt (case-sensitive name)')
                 validate_pdbqt(receptor.read_bytes())
                 conf = docker.get_config(name)
                 if conf is None:
                     raise ValueError('No .txt, .conf, or .config configuration file in data/configs')
-                docker._effective_options(conf, exhaustiveness)
+                options = docker._effective_options(conf, exhaustiveness)
+                if config and int(options["seed"]) != config.seed:
+                    raise ValueError("Effective Vina seed differs from the evolution seed. Check the box and engine settings.")
             except Exception as error:
                 report.errors.append(f'Receptor {name}: {error}')
     if resume is not None:
@@ -157,8 +172,10 @@ def check_run(root, *, config=None, seeds=None, resume=None, proteins=None,
                 report.warnings.append(f'Excluded/duplicate seed structures: {len(excluded)}. ' + '; '.join(excluded[:5]))
             if config and len(seen) < config.population_size:
                 report.warnings.append('G0 will be smaller than population_size: insufficient unique seed structures.')
-            if config and len(seen) > config.population_size:
-                report.warnings.append('A subset of population_size seed molecules will be selected using the specified seed.')
+            if config:
+                limit = min(config.population_size, config.max_evaluations or config.population_size)
+                if len(seen) > limit:
+                    report.warnings.append(f'A subset of {limit} seed molecules will be selected using the specified seed.')
             if not config:
                 report.summary['Molecule-receptor pairs'] = len(rows)*len(proteins or [])
         except Exception as error:
@@ -173,13 +190,13 @@ def check_project(root, *, config_path=None, seeds=None, resume=None):
     if report.errors:
         return report
     try:
-        from src.evolution.config import EvolutionConfig
+        from src.evolution.series import parse_series
         path = Path(config_path) if config_path else root/'evolution_settings.json'
-        config = EvolutionConfig.from_dict(json.loads(path.read_text(encoding='utf-8-sig')))
+        config, runs = parse_series(json.loads(path.read_text(encoding='utf-8-sig')), resume=resume)
     except Exception as error:
         report.errors.append(f'Evolution settings: {error}. Check evolution_settings.json or --config.')
         return report
-    return check_run(root, config=config, seeds=seeds, resume=resume, dependencies=False)
+    return check_run(root, config=config, seeds=seeds, resume=resume, dependencies=False, replicate_seeds=runs)
 
 
 def display(report, console=None):

@@ -1,10 +1,30 @@
 """project - FragEvoLab module."""
 
+import os
+import tempfile
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import List, Dict, Optional
 from datetime import datetime
 import logging
+
+@contextmanager
+def new_export(destination, suffix):
+    """Publish a complete file exclusively, including when two writers race."""
+    destination = Path(destination)
+    if destination.suffix.lower() != suffix:
+        raise ValueError(f"Choose a new {suffix} file for the export")
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(f"Export already exists: {destination}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".export-") as directory:
+        staged = Path(directory) / "result"
+        yield staged
+        if os.name == "nt":
+            os.rename(staged, destination)  # Windows rename refuses existing names.
+        else:
+            os.link(staged, destination)  # POSIX rename would replace an existing file.
 
 class ProjectUtils:
     """
@@ -65,14 +85,12 @@ class ProjectUtils:
         import hashlib
         import json
         import sqlite3
-        import tempfile
+        import uuid
         from contextlib import closing
-        from src.core.calculation_cache import atomic_write
 
         if output_file is None:
-            output_file = self.project_root / f"fragevolab_results_{datetime.now():%Y%m%d_%H%M%S}.zip"
+            output_file = self.project_root / f"fragevolab_results_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}.zip"
         output_file = Path(output_file)
-        output_file.parent.mkdir(parents=True, exist_ok=True)
         selected = {}
         def collect(folder, prefix, pattern="*"):
             if folder.exists():
@@ -107,16 +125,14 @@ class ProjectUtils:
                                 "include_docking_pdbqt": include_docking_pdbqt,
                                 "include_reports": include_reports, "include_logs": include_logs},
                     "files": {}}
-        with tempfile.TemporaryDirectory(prefix="fragevolab-export-") as temp:
-            temp = Path(temp)
+        with new_export(output_file, ".zip") as archive:
             db = self.project_root / "output/experiments.db"
             if db.exists():
-                snapshot = temp / "experiments.db"
+                snapshot = archive.parent / "experiments.db"
                 with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as source:
                     with closing(sqlite3.connect(snapshot)) as destination:
                         source.backup(destination)
                 selected["output/experiments.db"] = snapshot
-            archive = temp / "results.zip"
             with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipf:
                 for name, path in selected.items():
                     data = path.read_bytes()
@@ -126,7 +142,6 @@ class ProjectUtils:
                                                "size": len(data), "source_path": str(source_path.resolve())}
                 zipf.writestr("MANIFEST.json", json.dumps(manifest, indent=2))
                 zipf.writestr("CONTENTS.txt", "FragEvoLab result export\n\n" + "\n".join(zipf.namelist()) + "\n")
-            atomic_write(output_file, archive.read_bytes())
         self.logger.info("ZIP archive created: %s", output_file)
         return output_file
 

@@ -40,6 +40,8 @@ class AutoDockVina:
         Args:
             project_root: Project root directory (default: current directory)
         """
+        if (type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0):
+            raise ValueError("Vina timeout must be a positive finite number of seconds")
         self.project_root = Path(project_root or Path.cwd()).resolve()
         from src.core.app_settings import vina_path
         self.vina_executable = str(vina_executable) if vina_executable is not None else vina_path(self.project_root)
@@ -180,6 +182,8 @@ class AutoDockVina:
             raise ValueError(f"Unsupported config options: {sorted(unknown)}")
         for key in integers & params.keys():
             params[key] = str(int(params[key]))
+            if not -2147483648 <= int(params[key]) <= 2147483647:
+                raise ValueError(f"Vina {key} must fit a signed 32-bit integer")
         for key in floats & params.keys():
             number = float(params[key])
             if not math.isfinite(number):
@@ -190,8 +194,14 @@ class AutoDockVina:
             raise ValueError("Docking box requires center_x/y/z and size_x/y/z")
         if any(float(params[k]) <= 0 for k in ("size_x", "size_y", "size_z")):
             raise ValueError("Docking box sizes must be positive")
-        if not -2147483648 <= int(params["seed"]) <= 2147483647:
-            raise ValueError("Vina seed must fit a signed 32-bit integer")
+        for key in ("num_modes", "spacing"):
+            if key in params and float(params[key]) <= 0:
+                raise ValueError(f"Vina {key} must be positive")
+        for key in ("max_evals", "energy_range", "min_rmsd"):
+            if key in params and float(params[key]) < 0:
+                raise ValueError(f"Vina {key} must be nonnegative")
+        if "verbosity" in params and int(params["verbosity"]) not in (0, 1, 2):
+            raise ValueError("Vina verbosity must be 0, 1 or 2")
         if int(params["seed"]) == 0:
             raise ValueError("Use a nonzero explicit seed; seed=0 requests an uncontrolled replicate")
         if int(params["cpu"]) < 1 or int(params["exhaustiveness"]) < 1:
@@ -387,10 +397,13 @@ class AutoDockVina:
     def run_docking(self, ligands: Optional[List[str]] = None,
                     proteins: Optional[List[str]] = None, exhaustiveness: int = 8,
                     num_workers: int = 4, force: bool = False, *,
-                    ligand_paths: Optional[Dict[str, Path]] = None) -> Dict:
+                    ligand_paths: Optional[Dict[str, Path]] = None,
+                    ligand_metadata: Optional[Dict[str, Dict]] = None,
+                    publish_latest: bool = True) -> Dict:
         """Batch API preserved; explicit paths avoid mutable generation-name aliases.
 
         None means all available inputs; an empty list means no inputs.
+        Only successful ordinary batches update the latest-result export.
         One instance runs one batch at a time. Task-level work is parallel.
         """
         positive(num_workers,"num_workers")
@@ -430,7 +443,8 @@ class AutoDockVina:
                     try:
                         result = future.result()
                         if result is not None:
-                            result = {**result, 'ligand': label, 'protein': protein}
+                            metadata = (ligand_metadata or {}).get(label, {})
+                            result = {**metadata, **result, 'ligand': label, 'protein': protein}
                             self.docking_results.setdefault(label, {})[protein] = result
                     except Exception as error:
                         self._count('failed', (label, protein, str(error)))
@@ -438,16 +452,17 @@ class AutoDockVina:
                         progress.advance()
                         progress.update(description=f"Docking: cached {self.stats['cached']}; failed {self.stats['failed']}")
         self.stats['elapsed_time'] = time.monotonic() - started
-        self._save_results_json()
+        self._save_results_json(publish_latest=publish_latest)
         return self.docking_results
 
-    def _save_results_json(self):
+    def _save_results_json(self, *, publish_latest=True):
         # Preserve an immutable batch record; docking_results.json is a latest-result
         # export for existing callers, never an input to the calculation cache.
         self.last_batch_dir = self.project_root / "output" / "runs" / ("docking-" + uuid.uuid4().hex)
         atomic_json(self.last_batch_dir / "results.json", self.docking_results)
         atomic_json(self.last_batch_dir / "statistics.json", self.stats)
-        atomic_json(self.cache_dir / "docking_results.json", self.docking_results)
+        if publish_latest and self.docking_results:
+            atomic_json(self.cache_dir / "docking_results.json", self.docking_results)
 
     def load_results_json(self) -> Dict:
         """

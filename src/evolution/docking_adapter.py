@@ -1,6 +1,7 @@
 """Generation adapter around the preparation/docking cache."""
 import math
 import uuid
+from time import perf_counter
 from typing import List, Dict
 from src.core.calculation_cache import molecule_identity, atomic_json
 
@@ -19,6 +20,7 @@ class DockingAdapter:
         if not proteins:
             raise ValueError("An explicit nonempty target list is required")
         proteins = list(dict.fromkeys(proteins))
+        start = perf_counter()
         converter = LigandConverter(project_root=self.project_root)
         converter.preparation_seed = self.preparation_seed
         prepared, rows, aliases, by_identity = {}, [], {}, {}
@@ -47,13 +49,15 @@ class DockingAdapter:
                 self.logger.error("%s: %s", label, error)
             rows.append(row)
         # Empty lists must never accidentally trigger docking of the shared folder.
+        dock_start = perf_counter()
         if prepared:
             raw = docker.run_docking(proteins=proteins, exhaustiveness=self.exhaustiveness,
                                      num_workers=num_workers, force=self.force_docking,
-                                     ligand_paths=prepared)
+                                     ligand_paths=prepared, publish_latest=False)
             stats = dict(docker.stats)
         else:
             raw, stats = {}, {'cached': 0, 'executed': 0, 'total_dockings': 0, 'failed': 0}
+        dock_end = perf_counter()
         enriched = calculator.process_docking_results(raw)
         complete = {}
         for row in rows:
@@ -72,6 +76,8 @@ class DockingAdapter:
         hits, executed = stats.get('cached', 0), stats.get('executed', 0)
         misses = stats.get('total_dockings', 0) - hits
         self.last_generation_stats = {'hits': hits, 'misses': misses, 'executed': executed,
+                                      'timings': {'preparation_s': dock_start-start,
+                                                  'docking_s': dock_end-dock_start},
                                       'failed': stats.get('failed', 0),
                                       'unique_prepared': len(prepared),
                                       'complete_candidates': len(complete)}

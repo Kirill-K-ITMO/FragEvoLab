@@ -70,7 +70,8 @@ class DockingDatabase:
                 FOREIGN KEY (protein_id) REFERENCES proteins(id)
             )""")
 
-    def add_experiment(self, name:str, user_params:dict, description:str="") -> int:
+    def add_experiment(self, name:str, user_params:dict, description:str="", *,
+                       started_at: Optional[datetime] = None) -> int:
         """
         Add an experiment and return its ID.
         """
@@ -80,7 +81,7 @@ class DockingDatabase:
                 VALUES (?, ?, ?, ?)
             """, (
                 name,
-                datetime.now().isoformat(),
+                (started_at or datetime.now()).isoformat(),
                 json.dumps(user_params, ensure_ascii=False),
                 description
             ))

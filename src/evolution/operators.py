@@ -96,6 +96,7 @@ class Operators:
         return self.rng.choice(products[key])
 
     def assemble(self):
+        self.adaptation.record("assembly","attempted")
         keys = [k for k in self.fragment_weights if self.bank.records[k]["attachments"]]
         if not keys: return None, [{"operator":"assembly","added":[],"removed":[],"status":"empty_bank"}]
         # Start from a weighted fragment and join at most four partners; no unbounded BRICSBuild.
@@ -110,5 +111,5 @@ class Operators:
             current = self.rng.choice(options); used.append(partner)
         valid = not attachment(Chem.MolFromSmiles(current))
         event = {"operator":"assembly","added":used,"removed":[],"status":"product" if valid else "unclosed_attachments"}
-        self.adaptation.record("assembly","attempted"); self.bank.status(event,"attempted")
+        self.bank.status(event,"attempted")
         return (current if valid else None), [event]

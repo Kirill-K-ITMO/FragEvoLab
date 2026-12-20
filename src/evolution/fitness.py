@@ -19,13 +19,22 @@ class FitnessEvaluator:
 
     def evaluate(self, energies):
         c = self.config
-        if any(p not in energies or not isinstance(energies[p], (int,float)) or not math.isfinite(energies[p]) for p in c.proteins):
+        if any(p not in energies or isinstance(energies[p], bool) or not isinstance(energies[p], (int,float)) or not math.isfinite(energies[p]) for p in c.proteins):
             return Score(False, False, reason="incomplete_docking")
         feasible = all(p.threshold is None or energies[p.name] <= p.threshold for p in c.targets)
         terms = [(-(energies[p.name]-p.offset)/p.scale, p.weight) for p in c.targets if p.weight > 0]
-        utility = min(v for v,w in terms) if c.target_aggregation == "worst" else sum(v*w for v,w in terms)/sum(w for v,w in terms)
-        penalty = max((p.weight * max(0.0, (p.threshold-energies[p.name])/p.scale) for p in c.off_targets), default=0.0)
-        return Score(True, feasible, utility-c.penalty_strength*penalty, utility, penalty,
+        if c.target_aggregation == "worst":
+            utility = min(v for v,w in terms)
+        else:
+            scale = max(w for _,w in terms)
+            denominator = math.fsum(w/scale for _,w in terms)
+            utility = sum(v*((w/scale)/denominator) for v,w in terms)
+        penalty = max((p.weight * max(0.0, (p.threshold-energies[p.name])/p.scale)
+                       for p in c.off_targets if p.weight > 0), default=0.0)
+        fitness = utility - c.penalty_strength*penalty
+        if not all(math.isfinite(x) for x in (utility, penalty, fitness)):
+            raise ValueError("Non-finite fitness component. Check receptor scales, offsets and weights.")
+        return Score(True, feasible, fitness, utility, penalty,
                      "" if feasible else "target_threshold")
 
     def improvement(self, parent, child):

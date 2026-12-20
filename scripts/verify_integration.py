@@ -101,15 +101,23 @@ def main(argv=None):
             first_state = json.loads(Path(first['checkpoint']).read_text(encoding='utf-8'))
             repeat_state = json.loads(Path(repeat['checkpoint']).read_text(encoding='utf-8'))
             rescored = reweight(first['checkpoint'], config, root / 'rescored.json')
+            # Compare scientific state independently of timings, paths and cache hits.
+            original_scores = {key:row["score"] for key,row in first_state["archive"].items()}
+            rescored_scores = {row["smiles"]:row["score"] for row in rescored["candidates"]}
             checks = {
                 'resume_after_G0': first['total_generations'] >= 2,
                 'identical_repeat': first_state['archive'] == repeat_state['archive'],
+                'identical_search_state': all(first_state[key] == repeat_state[key] for key in
+                    ('rng', 'attempts', 'population', 'bank', 'operators', 'validation')),
+                'identical_benchmark': first['benchmark'] == repeat['benchmark'],
+                'evaluation_count': first['benchmark']['evaluations'] == len(first_state['archive'])
+                    and (config.max_evaluations is None or len(first_state['archive']) <= config.max_evaluations),
                 'repeat_uses_cache': repeat['total_dockings'] == 0 and repeat['cache_hits'] > 0,
                 'new_docking_performed': first['total_dockings'] > 0,
                 'cpu_budget_respected': docker.cpu_pool.peak <= args.cpu_budget,
                 'all_candidates_complete': bool(first_state['archive']) and all(
                     candidate['score']['complete'] for candidate in first_state['archive'].values()),
-                'reweight': len(rescored['candidates']) == len(first_state['archive']),
+                'reweight': rescored_scores == original_scores,
             }
             result.update(checks=checks, status='passed' if all(checks.values()) else 'failed',
                           repeat_new_dockings=repeat['total_dockings'], repeat_cache_hits=repeat['cache_hits'],

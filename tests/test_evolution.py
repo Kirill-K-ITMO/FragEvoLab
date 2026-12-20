@@ -143,6 +143,6 @@ def test_offline_reweight_changes_roles_without_docking(tmp_path):
     r=reweight(checkpoint,c,tmp_path/"new_scores.json")
     assert r["top_molecules"][0]["smiles"] == "CCO" and r["incomplete"] == 0
     c.off_targets.append(ProteinSpec("C",threshold=-5))
-    r=reweight(checkpoint,c,tmp_path/"new_scores.json")
+    r=reweight(checkpoint,c,tmp_path/"new_scores2.json")
     assert r["incomplete"] == 2 and not r["top_molecules"]
     with pytest.raises(ValueError): reweight(checkpoint,c,checkpoint)

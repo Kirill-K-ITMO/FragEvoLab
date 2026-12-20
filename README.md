@@ -1,11 +1,14 @@
-# FragEvoLab 3.1.4
+# FragEvoLab 3.2.0
+
+Version 3.2.0 adds evaluation budgets, random parent selection, serial replicates and search metrics.
+See the [benchmark guide](docs/benchmarking.md) and [example configuration](examples/benchmark.json).
 
 <p align="center">
   <img src="assets/fragevolab-logo.png" alt="FragEvoLab logo" width="670">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Kirill-K-ITMO/FragEvoLab/tree/v3.1.4"><img src="https://img.shields.io/badge/version-3.1.4-285943" alt="Version 3.1.4"></a>
+  <a href="https://github.com/Kirill-K-ITMO/FragEvoLab/tree/main"><img src="https://img.shields.io/badge/version-3.2.0-285943" alt="Version 3.2.0"></a>
   <a href="#1-requirements"><img src="https://img.shields.io/badge/Python-3.12-3776AB" alt="Python 3.12"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-285943" alt="MIT license"></a>
 </p>
@@ -51,14 +54,14 @@ flowchart LR
 
 ## Quick start
 
-1. Get the code from the [v3.1.4 snapshot](https://github.com/Kirill-K-ITMO/FragEvoLab/tree/v3.1.4), or clone that version:
+1. Get the code from the [development branch](https://github.com/Kirill-K-ITMO/FragEvoLab/tree/main), or clone that version:
 
    ```bash
-   git clone --branch v3.1.4 --depth 1 https://github.com/Kirill-K-ITMO/FragEvoLab.git
+   git clone --branch main --depth 1 https://github.com/Kirill-K-ITMO/FragEvoLab.git
    cd FragEvoLab
    ```
 
-   Without Git, download the [source ZIP](https://github.com/Kirill-K-ITMO/FragEvoLab/archive/refs/tags/v3.1.4.zip) and extract it. Run commands from the folder containing `main.py`.
+   Without Git, download the [source ZIP](https://github.com/Kirill-K-ITMO/FragEvoLab/archive/refs/heads/main.zip) and extract it. Run commands from the folder containing `main.py`.
 
 2. Install **Python 3.12**, the Python dependencies and an external **AutoDock Vina** executable. Follow the [Windows](#2-windows-installation) or [Linux](#3-linux-installation) instructions below. Set the executable path in `app_settings.json`.
 3. Review `evolution_settings.json` and `cpu_settings.json`. A short technical-check configuration is shown in [section 8](#8-configuring-evolution-in-json); choose the population size and generation count before starting.
@@ -372,6 +375,10 @@ The tables list code defaults, which may differ from the supplied `evolution_set
 | `penalty_strength` | 1.0 | Off-target penalty multiplier, >= 0 |
 | `target_aggregation` | `mean` | `mean` or `worst` |
 | `population_size` | 50 | Requested generation size, integer >= 1 |
+| `max_evaluations` | null | Cap on unique structures submitted per run, including G0 |
+| `selection_mode` | `fitness` | `fitness` or `random`. Random disables elitism and adaptive sampling. |
+| `replicates` | 1 | Number of serial runs in the CLI and terminal menu |
+| `seeds` | omitted | Distinct run seeds, overriding the starting seed |
 | `generations` | 5 | Number of generations after G0, integer >= 0; 0 evaluates only input molecules |
 | `parent_count` | 10 | Maximum selected parents and maximum final top_molecules list size, integer >= 1 |
 | `elite_fraction` | 0.1 | Fraction of population slots reserved for elites, >= 0 and < 1 |
