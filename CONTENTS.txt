@@ -24,6 +24,7 @@ docs/affinity_estimates.md
 docs/benchmarking.md
 docs/chemical-quality.md
 docs/dependency_inventory.json
+docs/docking-engines.md
 docs/licensing.md
 docs/references.md
 docs/test_data.md
@@ -64,6 +65,7 @@ pytest.ini
 requirements-test.txt
 requirements.txt
 scripts/__init__.py
+scripts/compare_engines.py
 scripts/verify_integration.py
 scripts/verify_ligands.py
 src/__init__.py
@@ -128,10 +130,13 @@ tests/test_branding.py
 tests/test_cache.py
 tests/test_cache_menu.py
 tests/test_chemistry_rules.py
+tests/test_compare_engines.py
 tests/test_cpu_budget.py
 tests/test_data_integrity.py
 tests/test_distribution_inputs.py
 tests/test_diversity.py
+tests/test_engine_provenance.py
+tests/test_engines.py
 tests/test_english_output.py
 tests/test_evaluation_budget.py
 tests/test_evolution.py

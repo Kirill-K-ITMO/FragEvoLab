@@ -7,6 +7,7 @@ from src.evolution.reweight import reweight
 from src.evolution.series import parse_series, run_series
 
 HELP = {
+ 'docking_engine': 'Choose "vina" or "quickvina2". Set executable paths in app_settings.json.',
  'exclude_pains': 'Reject any RDKit PAINS A/B/C alert before docking (true / false)',
  'max_sa_score': 'Maximum synthetic accessibility score, 1 to 10, or null to disable',
  'min_qed': 'Minimum QED, 0 to 1, or null to disable',
@@ -101,7 +102,7 @@ def evolution_menu(app, console):
             if settings.exists():
                 config, runs = parse_series(json.loads(settings.read_text(encoding='utf-8-sig')))
             else:
-                proteins = sorted(p.stem for p in app.docker.proteins_dir.glob('*.pdbqt'))
+                proteins = sorted(p.stem for p in (root/'data'/'proteins').glob('*.pdbqt'))
                 console.print('Available receptors: '+', '.join(proteins), markup=False)
                 names = [n.strip() for n in console.input('Target receptor names, separated by commas: ').split(',') if n.strip()]
                 config, runs = parse_series({'targets': names})
@@ -118,26 +119,22 @@ def evolution_menu(app, console):
                 checkpoint = resolve_input(root, console.input('checkpoint.json: ')) if choice == '4' else None
                 seeds = None if checkpoint else resolve_input(root, console.input('Ligand CSV [data/ligands.csv]: ') or 'data/ligands.csv')
                 from src.evolution.engine import EvolutionaryGenerator
-                # Same reproducible seed as the CLI.
-                old_seed = app.docker.seed
-                try:
-                    app.docker.seed = config.seed
-                    from src.core.preflight import check_run, display
-                    readiness = check_run(root, config=config, seeds=seeds, resume=checkpoint,
-                                          docker=app.docker, replicate_seeds=runs)
-                    display(readiness, console)
-                    if not readiness.ready:
-                        continue
-                    if console.input('Start calculation? (yes/no): ').strip().lower() not in ('да', 'д', 'yes', 'y'):
-                        continue
-                    if len(runs) > 1:
-                        report = run_series(root, seeds, app.docker, app.calculator, config, runs)
-                        keys = ('completed', 'failed_runs', 'json_report', 'csv_report')
-                    else:
-                        report = EvolutionaryGenerator(root).run_evolution(seeds, app.docker, app.calculator, config=config, resume_from=checkpoint)
-                        keys = ('stop_reason', 'html_report', 'json_report', 'checkpoint')
-                finally:
-                    app.docker.seed = old_seed
+                from src.docking.vina import AutoDockVina
+                from src.core.preflight import check_run, display
+                docker = AutoDockVina(root, seed=config.seed, engine=config.docking_engine)
+                readiness = check_run(root, config=config, seeds=seeds, resume=checkpoint,
+                                      docker=docker, replicate_seeds=runs)
+                display(readiness, console)
+                if not readiness.ready:
+                    continue
+                if console.input('Start calculation? (yes/no): ').strip().lower() not in ('да', 'д', 'yes', 'y'):
+                    continue
+                if len(runs) > 1:
+                    report = run_series(root, seeds, docker, app.calculator, config, runs)
+                    keys = ('completed', 'failed_runs', 'json_report', 'csv_report')
+                else:
+                    report = EvolutionaryGenerator(root).run_evolution(seeds, docker, app.calculator, config=config, resume_from=checkpoint)
+                    keys = ('stop_reason', 'html_report', 'json_report', 'checkpoint')
                 for key in keys:
                     console.print(f'{key}: {report[key]}', markup=False)
                 if report.get('failed_runs') or report.get('benchmark', {}).get('complete_evaluations') == 0:

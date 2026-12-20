@@ -128,6 +128,8 @@ def run_series(project_root, initial_csv, docker, calculator, config, seeds):
             diversity = report.get("diversity", {}).get("archive", {})
             rows.append({
                 "replicate": index, "seed": seed, "elapsed_seconds": perf_counter() - start,
+                "docking_engine": config.docking_engine,
+                "engine_version": report.get("engine", {}).get("version"),
                 "quality_rejections": sum(quality.get("rejections", {}).values()),
                 "archive_internal_diversity": diversity.get("internal_diversity"),
                 "archive_scaffold_diversity": diversity.get("scaffold_diversity"),

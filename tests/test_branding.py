@@ -8,7 +8,7 @@ def test_self_contained_brand_and_idempotence():
     html=brand_html('<html><head><title>Results</title></head><body>data</body></html>')
     assert '<title>FragEvoLab | Results</title>' in html
     assert 'data:image/png;base64,' in html
-    assert 'FragEvoLab 3.3.0' in html
+    assert 'FragEvoLab 3.4.0' in html
     assert brand_html(html)==html
 
 def test_terminal_has_brand_without_rulers(monkeypatch):
@@ -18,7 +18,7 @@ def test_terminal_has_brand_without_rulers(monkeypatch):
     progress_utils.print_header('Docking','Preparation')
     progress_utils.print_section_divider('Results')
     text=output.getvalue()
-    assert 'FragEvoLab 3.3.0' in text
+    assert 'FragEvoLab 3.4.0' in text
     assert not any(token in text for token in ('---','===','══','──','╔','╚'))
     assert all(len(line)<=40 for line in text.splitlines())
 

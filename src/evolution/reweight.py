@@ -20,7 +20,11 @@ def reweight(checkpoint, config, output):
         candidate = Candidate(**row)
         candidate.score = evaluator.evaluate(candidate.energies).to_dict()
         candidates.append(candidate)
-    report = {"source_checkpoint":str(checkpoint),"config":config.to_dict(),
+    # Rescoring never changes which engine produced the stored energies.
+    engine = data.get("engine") or {"name": data.get("config", {}).get("docking_engine")}
+    settings = config.to_dict()
+    settings["docking_engine"] = engine.get("name")
+    report = {"source_checkpoint":str(checkpoint),"config":settings,"engine":engine,
               "purpose":"offline_reweighting_not_a_resumable_run",
               "candidates":[c.to_dict() for c in candidates],
               "top_molecules":[c.to_dict() for c in select(candidates,config.parent_count,config.max_similarity)],

@@ -14,7 +14,8 @@ def main():
                    help="Evolution JSON, optionally including replicates and a list of integer seeds")
     p.add_argument("--seeds",type=Path,help="Input ligand CSV, shared by every replicate")
     p.add_argument("--resume",type=Path)
-    p.add_argument("--vina",default=None)
+    p.add_argument("--engine", choices=("vina", "quickvina2"), help="Override docking_engine in the settings")
+    p.add_argument("--vina", "--executable", dest="vina", default=None, help="Selected engine executable")
     p.add_argument("--cpu",type=int,default=None,help="Maximum Vina threads per job")
     p.add_argument("--cpu-budget",type=int,default=None,help="Total Vina thread budget for this application/project")
     p.add_argument("--timeout",type=float,default=3600)
@@ -22,11 +23,13 @@ def main():
     if not args.resume and not args.seeds: p.error("--seeds is required for a new run")
     try:
         settings = json.loads(args.config.read_text(encoding="utf-8-sig"))
+        if args.engine:
+            settings["docking_engine"] = args.engine
         config, seeds = parse_series(settings, resume=args.resume)
     except (OSError, ValueError, TypeError) as error:
         p.error(str(error))
     try:
-        docker = AutoDockVina(args.project,vina_executable=args.vina,cpu=args.cpu,cpu_budget=args.cpu_budget,seed=config.seed,timeout=args.timeout)
+        docker = AutoDockVina(args.project,engine=config.docking_engine,vina_executable=args.vina,cpu=args.cpu,cpu_budget=args.cpu_budget,seed=config.seed,timeout=args.timeout)
     except (OSError, ValueError, RuntimeError) as error:
         p.error(str(error))
     from src.core.preflight import check_run, display

@@ -5,6 +5,7 @@ AFFINITY_NOTE = 'Estimated Ki/pKi from docking score, not experimental affinity.
 
 
 import csv
+import json
 import base64
 from io import BytesIO
 from pathlib import Path
@@ -172,7 +173,10 @@ class ReportGenerator:
             for protein in proteins_sorted:
                 if protein in proteins_data:
                     data = proteins_data[protein]
+                    spec = data.get('spec') or {}
                     row['proteins'][protein] = {
+                        'engine': spec.get('engine') or 'Unknown',
+                        'engine_version': spec.get('engine_version') or 'Unknown',
                         'delta_g': data.get('affinity', data.get('delta_g')),
                         'ki': data.get('ki'),
                         'ki_formatted': data.get('ki_formatted', 'N/A'),
@@ -339,7 +343,9 @@ class ReportGenerator:
                         <td><div class="smiles-text">{{ row.smiles }}</div></td>
                         <td>{% if row.structure_img %}<img src="{{ row.structure_img }}" alt="{{ row.name }}" class="mol-img">{% else %}<span class="no-data">No image</span>{% endif %}</td>
                         {% for protein in proteins %}
-                        <td class="affinity-cell">{% set pdata = row.proteins[protein] %}{% if pdata.delta_g is not none %}{% if pdata.delta_g < -8.0 %}<span class="affinity-good">{{ "%.2f"|format(pdata.delta_g) }}</span>{% elif pdata.delta_g < -6.0 %}<span class="affinity-moderate">{{ "%.2f"|format(pdata.delta_g) }}</span>{% else %}<span class="affinity-weak">{{ "%.2f"|format(pdata.delta_g) }}</span>{% endif %}<span class="ki-value">{{ pdata.ki_formatted }}</span>{% if pdata.pki is not none %}<span class="ki-value">pKi: {{ "%.2f"|format(pdata.pki) }}</span>{% endif %}{% else %}<span class="no-data">—</span>{% endif %}</td>
+                        <td class="affinity-cell">{% set pdata = row.proteins[protein] %}{% if pdata.delta_g is not none %}{% if pdata.delta_g < -8.0 %}<span class="affinity-good">{{ "%.2f"|format(pdata.delta_g) }}</span>{% elif pdata.delta_g < -6.0 %}<span class="affinity-moderate">{{ "%.2f"|format(pdata.delta_g) }}</span>{% else %}<span class="affinity-weak">{{ "%.2f"|format(pdata.delta_g) }}</span>{% endif %}<span class="ki-value">{{ pdata.ki_formatted }}</span>{% if pdata.pki is not none %}<span class="ki-value">pKi: {{ "%.2f"|format(pdata.pki) }}</span>{% endif %}
+                            <span class="ki-value">Engine {{ pdata.engine }} · {{ pdata.engine_version }}</span>
+                        {% else %}<span class="no-data">—</span>{% endif %}</td>
                         {% endfor %}
                     </tr>
                     {% endfor %}
@@ -348,7 +354,7 @@ class ReportGenerator:
         </div>
         <div class="footer">
             <p>Report generated: {{ timestamp }}</p>
-            <p>Project: {{ app_name }} {{ app_version }} | AutoDock Vina Docking</p>
+            <p>Project: {{ app_name }} {{ app_version }} | Molecular docking</p>
             <p>SA Score: 1-3 (easy), 3-6 (moderate), &gt;6 (difficult) | Lipinski Ro5: MW≤500, LogP≤5, HBD≤5, HBA≤10</p>
         </div>
     </div>
@@ -402,6 +408,10 @@ class ReportGenerator:
                 f'{protein}_pki'
             ])
         
+        # Append provenance so existing score column positions remain stable.
+        for protein in proteins:
+            headers.extend([f'{protein}_engine', f'{protein}_engine_version'])
+
         # Write the CSV file
         with open(output_file, 'w', encoding='utf-8', newline='') as f:
             writer = csv.writer(f)
@@ -429,6 +439,9 @@ class ReportGenerator:
                         pdata['pki'] if pdata['pki'] is not None else ''
                     ])
                 
+                for protein in proteins:
+                    pdata = row['proteins'][protein]
+                    csv_row.extend([pdata.get('engine', ''), pdata.get('engine_version', '')])
                 writer.writerow(csv_row)
         
         Path(str(output_file) + ".notes.txt").write_text(AFFINITY_NOTE + "\nDocking score columns (delta_g) are in kcal/mol.\n", encoding="utf-8")
@@ -493,7 +506,13 @@ class ReportGenerator:
             if ligand_name not in enriched_results:
                 enriched_results[ligand_name] = {}
             
+            try:
+                extra = json.loads(result.get('extra_json') or '{}')
+            except (TypeError, ValueError):
+                extra = {}
+            spec = extra.get('spec') if isinstance(extra, dict) else None
             enriched_results[ligand_name][protein_name] = {
+                'spec': spec if isinstance(spec, dict) else {},
                 'affinity': result['delta_g'],
                 'ki': result['ki'],
                 'ki_formatted': self._format_ki(result['ki']) if result['ki'] is not None else 'N/A',

@@ -67,6 +67,8 @@ class EvolutionaryGenerator(DockingAdapter):
         check_run(self.project_root, config=c, seeds=initial_csv, resume=resume_from,
                   docker=docker, dependencies=False).require()
         self.fingerprint = state.fingerprint(c,docker)
+        self.engine_info = {"name":c.docking_engine, "version":docker.vina_version,
+                            "sha256":getattr(docker, "engine_sha", None)}
         self.evolution_history, self.archive, self.attempts = [], {}, []
         self.cache_stats = {"hits":0,"misses":0,"executed":0}
         self.exhaustiveness, self.preparation_seed = c.exhaustiveness,c.preparation_seed
@@ -270,7 +272,7 @@ class EvolutionaryGenerator(DockingAdapter):
             "operator_statistics":json.loads(json.dumps(self.adaptation.stats)),
             "used_level_probabilities":dict(self.operators.levels) if self.operators else {},
             "used_atom_probabilities":dict(self.operators.atoms) if self.operators else {}})
-        payload = {"fingerprint":self.fingerprint,"run_id":self.run_id,"generation":generation,
+        payload = {"fingerprint":self.fingerprint,"run_id":self.run_id,"generation":generation,"engine":self.engine_info,
             "config":self.config.to_dict(),"rng":self.rng.getstate(),
             "population":[p.smiles for p in self.population],"archive":{s:c.to_dict() for s,c in self.archive.items()},
             "bank":self.bank.to_dict(),"operators":self.adaptation.stats,"history":self.evolution_history,
@@ -281,7 +283,7 @@ class EvolutionaryGenerator(DockingAdapter):
     def _report(self):
         ranked = select(list(self.archive.values()),self.config.parent_count,self.config.max_similarity)
         report = {"run_id":self.run_id,"version":__version__,"stop_reason":self.stop_reason,"config":self.config.to_dict(),
-            "total_generations":len(self.evolution_history),"unique_molecules":len(self.archive),
+            "engine":self.engine_info,"total_generations":len(self.evolution_history),"unique_molecules":len(self.archive),
             "total_dockings":self.cache_stats["executed"],"cache_hits":self.cache_stats["hits"],
             "cache_misses":self.cache_stats["misses"],"generations":self.evolution_history,
             "top_molecules":[c.to_dict() for c in ranked],

@@ -19,6 +19,15 @@ import logging
 from datetime import datetime
 import time
 
+def _error_message(error):
+    stderr = getattr(error, "stderr", None)
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", errors="replace")
+    if stderr and stderr.strip():
+        return f"{error}\nstderr: {stderr.strip()[-2000:]}"
+    return str(error)
+
+
 class AutoDockVina:
     """
     Perform molecular docking with AutoDock Vina.
@@ -33,7 +42,7 @@ class AutoDockVina:
     
     def __init__(self, project_root: Optional[Path] = None, *, vina_executable=None,
                  seed: int = 42, cpu: int | None = None, timeout: float = 3600,
-                 cpu_budget: int | None = None):
+                 cpu_budget: int | None = None, engine: str = "vina"):
         """
         Initialize the docking module.
         
@@ -42,9 +51,12 @@ class AutoDockVina:
         """
         if (type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0):
             raise ValueError("Vina timeout must be a positive finite number of seconds")
+        if engine not in ("vina", "quickvina2"):
+            raise ValueError("Unknown docking engine")
+        self.engine = engine
         self.project_root = Path(project_root or Path.cwd()).resolve()
         from src.core.app_settings import vina_path
-        self.vina_executable = str(vina_executable) if vina_executable is not None else vina_path(self.project_root)
+        self.vina_executable = str(vina_executable) if vina_executable is not None else vina_path(self.project_root, engine)
         self.cpu_pool = project_budget(self.project_root, total=cpu_budget)
         self._cpu_override = positive(cpu,"cpu") if cpu is not None else None
         self.seed, self.timeout = seed, timeout
@@ -95,14 +107,20 @@ class AutoDockVina:
     def _check_vina(self):
         executable = shutil.which(self.vina_executable)
         if executable is None:
-            raise RuntimeError("AutoDock Vina executable not found")
+            raise RuntimeError(f"{self.engine} executable not found: {self.vina_executable}")
         self.vina_executable = str(Path(executable).resolve())
-        result = subprocess.run([self.vina_executable, "--version"],
-                                capture_output=True, text=True, check=True, timeout=30)
-        self.vina_version = (result.stdout or result.stderr).strip()
-        if not self.vina_version:
-            raise RuntimeError("Vina did not report a version")
-        self.logger.info("Vina: %s", self.vina_version)
+        self.engine_sha = digest(Path(self.vina_executable).read_bytes())
+        try:
+            result = subprocess.run([self.vina_executable, "--version"],
+                                    capture_output=True, text=True, check=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RuntimeError(f"Cannot run {self.engine} --version. Check the OS and executable: {_error_message(error)}") from error
+        self.vina_version = (result.stdout.strip() or result.stderr.strip())
+        expected = r"Quick\s*Vina\s+v?2(?:\.|\s|$)" if self.engine == "quickvina2" else r"AutoDock\s+Vina\s+v?1\.2\.\d+(?:\s|$)"
+        if not re.match(expected, self.vina_version, re.IGNORECASE):
+            raise RuntimeError(f"Expected {self.engine} (AutoDock Vina 1.2.x or QuickVina 2.x). "
+                               f"Unexpected --version output: {self.vina_version[:120]!r}")
+        self.logger.info("%s: %s", self.engine, self.vina_version)
 
     def get_proteins(self) -> List[Path]:
         """
@@ -173,6 +191,13 @@ class AutoDockVina:
         params.setdefault("seed", str(self.seed))
         params.setdefault("cpu", str(self.cpu))
         params.setdefault("scoring", "vina")
+        if self.engine == "quickvina2":
+            # QuickVina 2.1 uses the legacy scoring function without a --scoring flag.
+            if params.pop("scoring") != "vina":
+                raise ValueError("QuickVina 2 requires Vina scoring")
+            unsupported = {"max_evals", "verbosity", "min_rmsd", "spacing"} & params.keys()
+            if unsupported:
+                raise ValueError(f"Unsupported QuickVina 2 options: {sorted(unsupported)}")
         integers = {"seed", "cpu", "exhaustiveness", "num_modes", "max_evals", "verbosity"}
         floats = {"center_x", "center_y", "center_z", "size_x", "size_y", "size_z",
                   "energy_range", "min_rmsd", "spacing"}
@@ -206,7 +231,7 @@ class AutoDockVina:
             raise ValueError("Use a nonzero explicit seed; seed=0 requests an uncontrolled replicate")
         if int(params["cpu"]) < 1 or int(params["exhaustiveness"]) < 1:
             raise ValueError("cpu and exhaustiveness must be positive")
-        if params["scoring"] not in ("vina", "vinardo"):
+        if params.get("scoring", "vina") not in ("vina", "vinardo"):
             raise ValueError("This cache integration supports rigid receptor Vina/Vinardo docking")
         requested_cpu = int(params["cpu"])
         effective_cpu = min(requested_cpu, self.cpu, self.cpu_pool.total)
@@ -234,8 +259,10 @@ class AutoDockVina:
             validate_pdbqt(protein_bytes)
             options = self._effective_options(config_path, exhaustiveness)
             executable_sha = digest(Path(self.vina_executable).read_bytes())
+            if executable_sha != getattr(self, "engine_sha", executable_sha):
+                raise RuntimeError("Docking executable changed after version check")
             spec = {"ligand_sha": digest(ligand_bytes), "receptor_sha": digest(protein_bytes),
-                    "options": options, "engine_sha": executable_sha,
+                    "options": options, "engine_sha": executable_sha, "engine": self.engine,
                     "engine_version": self.vina_version, "platform": platform.platform(),
                     "implementation_sha": digest(Path(__file__).read_bytes())}
             def compute():
@@ -278,8 +305,9 @@ class AutoDockVina:
                     'evaluation_id': entry.key, 'artifact_sha': digest(entry.artifact),
                     'output_file': str(output_file), 'cache_hit': entry.hit}
         except Exception as error:
-            self._count('failed', (ligand_name, protein_name, str(error)))
-            self.logger.error("Docking %s / %s: %s", ligand_name, protein_name, error)
+            message = _error_message(error)
+            self._count('failed', (ligand_name, protein_name, message))
+            self.logger.error("Docking %s / %s: %s", ligand_name, protein_name, message)
             return None
 
     def _parse_vina_output(self, stdout: str, stderr: str, ligand_name: str, protein_name: str) -> Optional[Dict]:
@@ -412,6 +440,7 @@ class AutoDockVina:
                          self.cpu_pool.total,num_workers,effective_workers,self.cpu)
         started = time.monotonic()
         self.stats = {'total_dockings': 0, 'successful': 0, 'failed': 0,
+                      'engine': self.engine, 'engine_version': getattr(self, 'vina_version', None),
                       'cached': 0, 'executed': 0, 'errors': [], 'elapsed_time': 0,
                       'cpu_budget': self.cpu_pool.total, 'cpu_per_job_cap': self.cpu,
                       'requested_workers': num_workers, 'effective_workers': effective_workers}

@@ -93,7 +93,8 @@ def check_run(root, *, config=None, seeds=None, resume=None, proteins=None,
     if docker is None:
         try:
             from src.docking.vina import AutoDockVina
-            docker = AutoDockVina(root, seed=config.seed if config else 42)
+            docker = AutoDockVina(root, seed=config.seed if config else 42,
+                                  engine=config.docking_engine if config else "vina")
         except Exception as error:
             report.errors.append(f'Vina/CPU: {error}. Check app_settings.json, cpu_settings.json, and the Vina executable.')
     if docker is not None:
@@ -103,7 +104,9 @@ def check_run(root, *, config=None, seeds=None, resume=None, proteins=None,
                 validate_series_docking(config, docker, replicate_seeds)
             except (OSError, ValueError) as error:
                 report.errors.append(str(error))
-        report.summary.update({'Vina': docker.vina_version, 'Exhaustiveness': exhaustiveness,
+        if config and getattr(docker, "engine", "vina") != config.docking_engine:
+            report.errors.append('Docking engine differs from the evolution configuration.')
+        report.summary.update({'Docking engine': docker.vina_version, 'Exhaustiveness': exhaustiveness,
             'CPU budget': docker.cpu_pool.total, 'Maximum CPU threads per Vina job': docker.cpu,
             'Concurrent jobs (upper limit)': min(num_workers, docker.cpu_pool.total)})
         from src.core.calculation_cache import validate_pdbqt

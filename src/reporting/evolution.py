@@ -250,6 +250,10 @@ def write_report(report, path):
         feasible.append((n,sum(bool(r['score'].get('feasible')) for r in rows)))
         caches.append((n,g['cache_hits']));dockings.append((n,g['new_dockings']))
     sections = _benchmark_sections(report)
+    if report.get("engine"):
+        sections.insert(0, '<section><h2>Docking engine</h2>' +
+                        table(['Engine', 'Version', 'Executable SHA-256'],
+                              [[report["engine"].get(key) for key in ("name","version","sha256")]]) + '</section>')
     sections.append(_quality_section(report))
     if report.get('diversity'):
         sections.append(_diversity_section(report['diversity']))

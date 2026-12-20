@@ -1,3 +1,5 @@
 {
-  "vina_executable": "vina"
+  "docking_engine": "vina",
+  "vina_executable": "vina",
+  "quickvina2_executable": "qvina2.1"
 }

@@ -1,4 +1,4 @@
-# FragEvoLab 3.3.0 chemical rules
+# FragEvoLab 3.4.0 chemical rules
 
 The `src/evolution/chemistry_rules.py` module is used for atom-level mutations and BRICS fragment assembly/replacement. Operators first select the mutation level and operation using the configured probabilities, then select an eligible site and modification. If no eligible modification exists, the attempt is rejected with a recorded reason. Disabled operators are not enabled automatically.
 

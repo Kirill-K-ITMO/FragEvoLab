@@ -78,6 +78,7 @@ class EvolutionConfig:
     max_hbd: int | None = None
     max_hba: int | None = None
     max_rotatable_bonds: int | None = None
+    docking_engine: str = "vina"
 
     @property
     def quality_filters(self):
@@ -95,6 +96,8 @@ class EvolutionConfig:
         return self
 
     def validate(self):
+        if self.docking_engine not in ("vina", "quickvina2"):
+            raise ValueError("docking_engine must be vina or quickvina2")
         if not isinstance(self.exclude_pains, bool):
             raise ValueError("exclude_pains must be boolean")
         for name in ("max_hbd", "max_hba", "max_rotatable_bonds"):

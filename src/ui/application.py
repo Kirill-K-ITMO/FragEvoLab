@@ -64,9 +64,33 @@ class FragEvoLabApp:
 
     @property
     def docker(self):
-        if self._docker is None:
-            self._docker = AutoDockVina(project_root=self.project_root)
+        from src.core.app_settings import settings
+        engine = settings(self.project_root).get("docking_engine", "vina")
+        if self._docker is None or self._docker.engine != engine:
+            self._docker = AutoDockVina(project_root=self.project_root, engine=engine)
         return self._docker
+
+    def configure_engine(self):
+        from src.core.app_settings import settings
+        from src.core.calculation_cache import atomic_json
+        values = settings(self.project_root)
+        engine = console.input("Ordinary docking engine (vina / quickvina2, Enter cancels): ").strip()
+        if not engine:
+            return
+        if engine not in ("vina","quickvina2"):
+            raise ValueError("Choose vina or quickvina2")
+        path = console.input("Executable path or command (Enter keeps configured path): ").strip().strip('"')
+        if path:
+            candidate = Path(path).expanduser()
+            if not candidate.is_absolute() and (len(candidate.parts)>1 or (self.project_root/candidate).is_file()):
+                candidate = self.project_root/candidate
+            path = str(candidate)
+        docker = AutoDockVina(self.project_root, engine=engine, vina_executable=path or None)
+        values["docking_engine"] = engine
+        values[engine+"_executable"] = docker.vina_executable
+        atomic_json(self.project_root/"app_settings.json", values)
+        self._docker = docker
+        print_success(f"Ordinary docking: {docker.vina_version}. Evolution uses its own docking_engine setting.")
 
     def close(self):
         if getattr(self, "_closed", False):
@@ -86,7 +110,7 @@ class FragEvoLabApp:
             ("Ligands", [(1, "SMILES generation"), (2, "SMILES → PDBQT"), (3, "Ligand list")]),
             ("Results", [(9, "HTML/CSV reports"), (10, "Statistics"), (11, "Export ZIP"),
                              (12, "Experiment history"), (13, "Database report")]),
-            ("Settings and tools", [(26, "Readiness check"), (25, "CPU budget"), (14, "Cache statistics"),
+            ("Settings and tools", [(26, "Readiness check"), (25, "CPU budget"), (27, "Docking engine and executable"), (14, "Cache statistics"),
                  (15, "Clear cache"), (16, "Project status")])]
         for title, items in groups:
             console.print(f"[bold]{title}[/bold]")
@@ -413,7 +437,7 @@ class FragEvoLabApp:
                     'ki': ki,
                     'pki': pki,
                     'rank': data.get('mode', 1),
-                    'method': data.get('spec', {}).get('options', {}).get('scoring', 'vina'),
+                    'method': data.get('spec', {}).get('options', {}).get('scoring', data.get('spec', {}).get('engine', 'vina')),
                     'exhaustiveness': exhaustiveness
                 }
                 
@@ -460,6 +484,8 @@ class FragEvoLabApp:
                     self.check_readiness()
                 elif choice == '25':
                     self.configure_cpu()
+                elif choice == '27':
+                    self.configure_engine()
                 elif choice == '0':
                     console.print(f"[bold cyan]Thank you for using {APP_NAME} {__version__}![/bold cyan]")
                     self.close()

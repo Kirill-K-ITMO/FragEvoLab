@@ -29,7 +29,7 @@ def fingerprint(config, docker):
         "preparation/ligands.py", "preparation/validation.py", "docking/vina.py", "core/calculation_cache.py", "core/structure.py",
         "docking/affinity.py", "core/cpu_budget.py", "preparation/inputs.py")]
     values["cpu_budget"] = docker.cpu_pool.total
-    options = {k:getattr(docker,k,None) for k in ("seed","cpu","timeout")}
+    options = {k:getattr(docker,k,None) for k in ("seed","cpu","timeout","engine","vina_version")}
     if options["timeout"] is not None:
         options["timeout"] = float(options["timeout"])
     values.update(inputs=inputs, rdkit=rdBase.rdkitVersion,

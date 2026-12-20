@@ -86,7 +86,7 @@ def main(argv=None):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(data_dir / file, target)
             configure_project_cpu(root, args.cpu_budget, 1)
-            docker = AutoDockVina(root, vina_executable=executable, seed=config.seed, timeout=args.timeout)
+            docker = AutoDockVina(root, engine=config.docking_engine, vina_executable=executable, seed=config.seed, timeout=args.timeout)
             result['vina'] = docker.vina_version
             check_run(root, config=config, seeds=root / 'data/ligands.csv', docker=docker).require()
             calculator = AffinityCalculator()
