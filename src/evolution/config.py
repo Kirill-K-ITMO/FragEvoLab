@@ -71,6 +71,21 @@ class EvolutionConfig:
     force_docking: bool = False
     max_evaluations: int | None = None
     selection_mode: str = "fitness"
+    exclude_pains: bool = False
+    max_sa_score: float | None = None
+    min_qed: float | None = None
+    max_tpsa: float | None = None
+    max_hbd: int | None = None
+    max_hba: int | None = None
+    max_rotatable_bonds: int | None = None
+
+    @property
+    def quality_filters(self):
+        names = ("max_sa_score", "min_qed", "max_tpsa", "max_hbd", "max_hba", "max_rotatable_bonds")
+        active = {name:getattr(self,name) for name in names if getattr(self,name) is not None}
+        if self.exclude_pains:
+            active["exclude_pains"] = True
+        return active
 
     def effective(self):
         """Keep random controls free of indirect fitness feedback."""
@@ -80,6 +95,18 @@ class EvolutionConfig:
         return self
 
     def validate(self):
+        if not isinstance(self.exclude_pains, bool):
+            raise ValueError("exclude_pains must be boolean")
+        for name in ("max_hbd", "max_hba", "max_rotatable_bonds"):
+            value = getattr(self, name)
+            if value is not None and (type(value) is not int or value < 0):
+                raise ValueError(f"{name} must be a nonnegative integer or null")
+        for name, low, high in (("max_tpsa", 0, None), ("max_sa_score", 1, 10), ("min_qed", 0, 1)):
+            value = getattr(self, name)
+            if value is not None:
+                finite(value, name, low)
+                if high is not None and value > high:
+                    raise ValueError(f"{name} must be <= {high}")
         if self.max_evaluations is not None and (
                 type(self.max_evaluations) is not int or self.max_evaluations < 1):
             raise ValueError("max_evaluations must be a positive integer or null")

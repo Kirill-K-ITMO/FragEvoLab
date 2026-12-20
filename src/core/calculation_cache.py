@@ -48,15 +48,14 @@ def atomic_json(path: Path, value) -> None:
 
 def molecule_identity(smiles: str) -> tuple[str, str]:
     from rdkit import Chem, rdBase
-    mol = Chem.MolFromSmiles(smiles.strip())
+    from .structure import parse_structure
+    mol = parse_structure(smiles)
     if mol is None or mol.GetNumAtoms() == 0:
         raise ValueError("Invalid or empty SMILES")
     if mol.GetStereoGroups():
         raise ValueError("Enhanced stereochemistry (CXSMILES stereo groups) is unsupported")
     # Atom-map labels are bookkeeping, not chemical identity. Do not merge
     # stereoisomers, protonation states, isotopes or tautomers automatically.
-    for atom in mol.GetAtoms():
-        atom.SetAtomMapNum(0)
     canonical = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
     return canonical, fingerprint({"canonical_smiles": canonical,
                                   "rdkit": rdBase.rdkitVersion, "policy": 2})

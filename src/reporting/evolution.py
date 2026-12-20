@@ -4,7 +4,7 @@ from html import escape
 from collections import Counter
 from itertools import islice
 import math
-from statistics import mean
+from statistics import mean, median, quantiles
 from rdkit import Chem, DataStructs
 from rdkit.Chem import rdFingerprintGenerator, Draw
 from src.version import APP_NAME, __version__
@@ -143,6 +143,99 @@ def _timing_section(generations):
             + '</section>')
 
 
+_DESCRIPTORS = (
+    ('sa_score', 'SA Score'), ('qed', 'QED'), ('mw', 'MW (Da)'), ('logp', 'cLogP'),
+    ('tpsa', 'TPSA (Å²)'), ('hbd', 'H-bond donors'), ('hba', 'H-bond acceptors'),
+    ('rotatable_bonds', 'Rotatable bonds'), ('fraction_csp3', 'Fraction Csp³'),
+    ('max_seed_similarity', 'Nearest G0 similarity'),
+)
+
+
+def _distribution(rows, key):
+    """Median and inclusive quartiles. Missing values never count as zero."""
+    values = [r[key] for r in rows if r.get(key) is not None and math.isfinite(r[key])]
+    if not values:
+        return None
+    if len(values) == 1:
+        return fmt(values[0])
+    q1, _, q3 = quantiles(values, n=4, method='inclusive')
+    return f'{median(values):.3f} [{q1:.3f}–{q3:.3f}]'
+
+
+def _quality_section(report):
+    quality = report.get('quality')
+    if not quality:
+        return ''
+    properties = quality['molecules']
+    generations = report.get('generations', [])
+    groups = []
+    if generations:
+        groups.append(('G0', generations[0]['molecules']))
+        if len(generations) > 1:
+            groups.append((f"Final G{generations[-1]['generation']}", generations[-1]['molecules']))
+    groups.append(('Top', [c['smiles'] for c in report.get('top_molecules', [])]))
+    cohorts = [(label, [properties[s] for s in smiles if s in properties])
+               for label, smiles in groups]
+    headers = ['Property', *(f'{name} (n={len(rows)})' for name, rows in cohorts)]
+    data = [(label, *(_distribution(rows, key) for _, rows in cohorts)) for key, label in _DESCRIPTORS]
+    data.append(('With PAINS alerts', *(sum(bool(r.get('pains_alerts')) for r in rows)
+                                         for _, rows in cohorts)))
+    if quality.get('eligible_input_size'):
+        data.append(('Novelty vs. eligible input library',
+                     *(mean(r['novel_vs_input'] for r in rows) if rows else None for _,rows in cohorts)))
+    config = report['config']
+    filters = ['Exclude PAINS alerts'] if config.get('exclude_pains') else []
+    for key, label in _DESCRIPTORS:
+        setting = ('min_' if key == 'qed' else 'max_') + key
+        if key in ('tpsa','hbd','hba','rotatable_bonds','qed','sa_score') and config.get(setting) is not None:
+            relation = '≥' if key == 'qed' else '≤'
+            filters.append(f'{label} {relation} {config[setting]}')
+    rejections = quality.get('rejections', {})
+    alerts = Counter(a for row in properties.values() for a in set(row.get('pains_alerts', [])))
+    return (
+        '<section class="quality"><h2>Chemical quality</h2>'
+        '<p>Median [25th–75th percentile] for each population and the final ranked shortlist. '
+        'Single observations show one value. The PAINS row counts molecules.</p>'
+        + table(headers, data)
+        + '<p>Lower SA Scores suggest easier synthesis. PAINS alerts identify patterns that '
+          'may interfere with assays. Both require expert review.</p>'
+        + '<h3>Pre-docking filters</h3><p>'
+        + esc(' · '.join(filters) or 'No additional chemical quality filters enabled.')
+        + '</p>'
+        + (table(['First failed quality filter', 'Rejected input rows and offspring attempts'], sorted(rejections.items()))
+           if rejections else '<p>No chemical quality rejections.</p>')
+        + ('<details><summary>PAINS patterns in the evaluated archive</summary>'
+           + table(['Pattern', 'Molecules'], sorted(alerts.items(), key=lambda item: (-item[1], item[0]))) + '</details>' if alerts else '')
+        + '</section>'
+    )
+
+
+def _diversity_section(analysis):
+    generations = analysis['generations']
+    groups = [(f"G{g['generation']}", g) for g in generations]
+    groups.extend([('Archive', analysis['archive']), ('Top', analysis['top'])])
+    fields = ('size', 'diversity_sample_size', 'internal_diversity', 'cyclic_count',
+              'scaffold_count', 'scaffold_diversity', 'mean_seed_similarity', 'novelty')
+    keys = [('Internal diversity', 'internal_diversity'), ('Scaffold diversity', 'scaffold_diversity'),
+            ('Mean nearest G0 similarity', 'mean_seed_similarity'), ('Novelty', 'novelty')]
+    series = [(label, [(g['generation'], g[key]) for g in generations]) for label, key in keys]
+    return (
+        line_chart('Structural diversity by generation', series)
+        + '<section><h2>Scaffolds and similarity to G0</h2>'
+        '<p>Internal diversity is the mean pairwise Tanimoto distance for Morgan fingerprints '
+        '(radius 2, 2048 bits). Only this measure uses a sample above 512 unique structures, '
+        'taking the 512 lowest SHA-256 hashes of canonical SMILES. '
+        'Scaffold diversity divides the number of distinct Bemis–Murcko scaffolds by the number '
+        'of cyclic molecules and is undefined for acyclic sets. Novelty is the fraction of '
+        'structures absent from the selected G0. Novelty distinguishes stereoisomers, '
+        'while similarity and scaffold counts ignore stereochemistry.</p>'
+        + table(['Group', 'Size', 'Sample', 'Internal diversity', 'Cyclic', 'Scaffolds',
+                 'Scaffold diversity', 'Mean nearest G0 similarity', 'Novelty'],
+                [(label, *(row[field] for field in fields)) for label, row in groups])
+        + '</section>'
+    )
+
+
 def write_report(report, path):
     generations=report.get('generations',[])
     proteins=[p['name'] if isinstance(p,dict) else p for p in report['config']['targets']+report['config'].get('off_targets',[])]
@@ -151,14 +244,20 @@ def write_report(report, path):
         n=g['generation']; rows=list(g['results'].values())
         scores=[r['score'].get('fitness') for r in rows if r['score'].get('complete') and r['score'].get('fitness') is not None]
         best.append((n,max(scores) if scores else None)); avg.append((n,mean(scores) if scores else None))
-        div.append((n,diversity(g['molecules'])))
+        if not report.get('diversity'):
+            div.append((n,diversity(g['molecules'])))
         complete.append((n,sum(bool(r['score'].get('complete')) for r in rows)))
         feasible.append((n,sum(bool(r['score'].get('feasible')) for r in rows)))
         caches.append((n,g['cache_hits']));dockings.append((n,g['new_dockings']))
     sections = _benchmark_sections(report)
+    sections.append(_quality_section(report))
+    if report.get('diversity'):
+        sections.append(_diversity_section(report['diversity']))
+    else:
+        sections += [
+            line_chart('Diversity: mean 1 - Tanimoto similarity',[('Morgan r=2, 2048 bits',div)]),
+            '<p>Diversity: up to 200 unique structures per generation, ordered by SMILES; for larger populations this is a sample estimate. Undefined for a single structure.</p>']
     sections += [line_chart('Population fitness by generation (all complete scores)',[('Best fitness',best),('Mean fitness',avg)]),
-        line_chart('Diversity: mean 1 - Tanimoto similarity',[('Morgan r=2, 2048 bits',div)]),
-        '<p>Diversity: up to 200 unique structures per generation, ordered by SMILES; for larger populations this is a sample estimate. Undefined for a single structure.</p>',
         line_chart('Complete and feasible candidates',[('Complete docking results',complete),('Target thresholds satisfied',feasible)]),
         line_chart('Calculations and cache',[('New docking calculations',dockings),('Cache hits',caches)]),
         _timing_section(generations)]
@@ -183,9 +282,11 @@ def write_report(report, path):
     if preview:
         sections.append(
             f'<section><details><summary>Rejected attempts (showing the first {len(preview)})</summary>'
-            + table(['Generation', 'Origin', 'Parent', 'Input or product', 'Operators in order', 'Outcome'],
+            + table(['Generation', 'Origin', 'Parent', 'Input or product', 'Operators in order', 'Outcome',
+                     'Value or matched alerts', 'Limit'],
                     [(a.get('generation'), a.get('origin', 'seed'), a.get('parent'), a.get('product') or a.get('input'),
-                      ' → '.join(e.get('operator', '') for e in a.get('events', [])), a['status'])
+                      ' → '.join(e.get('operator', '') for e in a.get('events', [])), a['status'],
+                      a.get('filter', {}).get('value', '—'), a.get('filter', {}).get('limit', '—'))
                      for a in preview])
             + '<p>See report.json for the complete attempt history.</p></details></section>')
     records=report.get('fragments',{}).get('records',{})
@@ -197,5 +298,13 @@ def write_report(report, path):
     sections.append('<section><h2>Top molecules</h2><div class="cards">'+''.join('<article><h3>G'+str(c['generation'])+' / '+esc(c['origin'])+'</h3>'+structure(c['smiles'])+'<code>'+esc(c['smiles'])+'</code><p>Fitness: '+fmt(c['score'].get('fitness'))+'</p>'+table(['Receptor','kcal/mol'],[(p,c['energies'].get(p)) for p in proteins])+'<details><summary>Parent and mutations</summary><p>'+esc(c.get('parent'))+'</p><pre>'+esc(c.get('events',[]))+'</pre></details></article>' for c in report.get('top_molecules',[]))+'</div></section>')
     sections.append('<section><h2>All candidates</h2><input id="filter" placeholder="Search SMILES" aria-label="Search SMILES"><div id="candidates">'+table(['SMILES','G','Origin','Fitness','Feasible',*proteins],[(c['smiles'],c['generation'],c['origin'],c['score'].get('fitness'),c['score'].get('feasible'),*[c['energies'].get(p) for p in proteins]) for c in report.get('candidates',report.get('top_molecules',[]))])+'</div></section>')
     style='body{font:15px system-ui;background:#f0f4f8;color:#193349;margin:0 auto;max-width:1250px;padding:24px}h1{font-size:32px}section,article{background:white;border-radius:12px;padding:20px;margin:18px 0}svg{max-width:100%;height:auto}svg text{font:12px system-ui;fill:#193349}.scroll{overflow:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:10px;text-align:left;max-width:400px;overflow-wrap:anywhere}th{background:#eaf1f7}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}article{border:1px solid #ccd9e1;margin:0}code,pre{overflow-wrap:anywhere;white-space:pre-wrap}input{padding:12px;width:80%}.barrow{display:flex;gap:12px;margin:12px}.barrow span{width:240px}.barrow meter{flex:1}p{line-height:1.6}'
+    style += (
+        '.quality{border-top:4px solid #087e8b}.quality h2{margin-top:0}'
+        '.quality table{font-variant-numeric:tabular-nums}'
+        '.quality tr:nth-child(even){background:#f5f9fc}'
+        '.quality td,.quality th{padding:8px 12px}.quality td:first-child{font-weight:600}'
+        '.quality td:not(:first-child),.quality th:not(:first-child){text-align:right;white-space:nowrap}'
+        '.quality summary{cursor:pointer;color:#066773;font-weight:600}'
+    )
     document='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>FragEvoLab - Evolution report</title><style>'+style+'</style></head><body><h1>'+APP_NAME+' '+__version__+' - Evolution</h1><p>Run: '+esc(report['run_id'])+' | Stop reason: '+esc(report['stop_reason'])+'</p><p>Unique molecules: '+str(report['unique_molecules'])+' | New docking calculations: '+str(report['total_dockings'])+' | Cache: '+str(report['cache_hits'])+'</p><p>Docking scores are computational estimates, not measured activity. The underlying data are available in report.json, candidates.csv, and checkpoint.json.</p>'+''.join(sections)+'<script>document.getElementById("filter").addEventListener("input",function(){const q=this.value.toLowerCase();document.querySelectorAll("#candidates tbody tr").forEach(r=>r.hidden=!r.textContent.toLowerCase().includes(q));});</script></body></html>'
     path.write_text(brand_html(document),encoding='utf-8')

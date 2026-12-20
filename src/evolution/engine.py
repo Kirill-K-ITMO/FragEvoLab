@@ -1,12 +1,12 @@
 """Evolutionary de novo orchestration. Single scalar fitness, no Pareto ranking."""
 from pathlib import Path
-import csv
 import json
 import logging
 import random
 import uuid
 from time import perf_counter
 from src.evolution.benchmark import summarize
+from src.evolution.analysis import add_analysis, write_candidates
 from src.version import __version__
 from collections import Counter
 from dataclasses import replace
@@ -61,7 +61,7 @@ class EvolutionaryGenerator(DockingAdapter):
         c = self.config
         self._progress.update(total=c.generations+1, completed=0)
         self.evaluator = FitnessEvaluator(c)
-        self.constraints = MolecularConstraints(c.max_mw,c.max_logp,c.min_nitrogen)
+        self.constraints = MolecularConstraints.from_config(c)
         self.rng = random.Random(c.seed)
         from src.core.preflight import check_run
         check_run(self.project_root, config=c, seeds=initial_csv, resume=resume_from,
@@ -153,9 +153,10 @@ class EvolutionaryGenerator(DockingAdapter):
         found, seen, inputs = [], set(), {}
         from src.preparation.inputs import read_ligand_rows
         for name,smiles in read_ligand_rows(path):
-            canonical,reason = self.constraints.validate(smiles)
+            canonical,reason,details = self.constraints.validate_detailed(smiles)
             if not canonical or canonical in seen:
-                self.attempts.append({"generation":0,"input":smiles,"name":name,"status":reason or "duplicate"})
+                self.attempts.append({"generation":0,"input":smiles,"name":name,"status":reason or "duplicate",
+                                      **({"filter":details} if details else {})})
                 continue
             seen.add(canonical); found.append(Candidate(canonical,0))
             inputs[canonical] = (name, smiles)
@@ -196,7 +197,7 @@ class EvolutionaryGenerator(DockingAdapter):
             for _ in range(c.max_attempts_per_slot):
                 parent = self.rng.choice(parents) if kind == "mutation" else None
                 product,events = self.operators.mutate(parent.smiles,generation) if parent else self.operators.assemble()
-                canonical,reason = self.constraints.validate(product) if product else (None,"no_product")
+                canonical,reason,details = self.constraints.validate_detailed(product) if product else (None,"no_product",{})
                 if canonical and canonical in seen: reason = "duplicate"
                 if canonical and not reason:
                     fp = maker.GetFingerprint(Chem.MolFromSmiles(canonical))
@@ -209,7 +210,8 @@ class EvolutionaryGenerator(DockingAdapter):
                         if "level" in event: self.adaptation.record(event["level"],status)
                         self.bank.status(event,status)
                 self.attempts.append({"generation":generation,"origin":kind,"parent":parent.smiles if parent else None,
-                                      "product":canonical or product,"status":status,"events":events})
+                                      "product":canonical or product,"status":status,"events":events,
+                                      **({"filter":details} if details else {})})
                 if reason: continue
                 # Sources are append-only. A prefix length excludes sources discovered later.
                 for event in events:
@@ -289,18 +291,9 @@ class EvolutionaryGenerator(DockingAdapter):
             "checkpoint":str(self.output_dir/"checkpoint.json"),
             "json_report":str(self.output_dir/"report.json"),"html_report":str(self.output_dir/"report.html")}
         report["benchmark"] = summarize(report)
+        add_analysis(report)
         atomic_json(Path(report["json_report"]),report)
-        with (self.output_dir/"candidates.csv").open("w",newline="",encoding="utf-8") as f:
-            metadata = ["smiles","generation","origin","parent","fitness","feasible"]
-            proteins = self.config.proteins
-            # Preserve existing headers unless a receptor would overwrite metadata.
-            columns = {p: "energy:"+p if set(proteins).intersection(metadata) else p for p in proteins}
-            fields = metadata + list(columns.values())
-            writer = csv.DictWriter(f,fields); writer.writeheader()
-            for cand in self.archive.values():
-                writer.writerow({"smiles":cand.smiles,"generation":cand.generation,"origin":cand.origin,
-                    "parent":cand.parent,"fitness":cand.score.get("fitness"),"feasible":cand.score.get("feasible"),
-                    **{columns[p]:value for p,value in cand.energies.items()}})
+        write_candidates(report, self.output_dir/"candidates.csv", self.config.proteins)
         from src.reporting.evolution import write_report
         write_report(report, Path(report["html_report"]))
         return report

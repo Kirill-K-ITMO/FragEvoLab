@@ -1,0 +1,22 @@
+{
+  "targets": ["JAK1_3EYG"],
+  "off_targets": [{"name": "JAK2_6BBV", "threshold": -5}],
+  "population_size": 8,
+  "parent_count": 4,
+  "generations": 2,
+  "max_evaluations": 12,
+  "max_mw": 650,
+  "max_logp": 7,
+  "min_nitrogen": 0,
+  "exclude_pains": true,
+  "max_sa_score": 6,
+  "min_qed": 0.3,
+  "max_tpsa": 140,
+  "max_hbd": 5,
+  "max_hba": 10,
+  "max_rotatable_bonds": 10,
+  "num_workers": 2,
+  "seed": 42,
+  "preparation_seed": 42,
+  "exhaustiveness": 1
+}

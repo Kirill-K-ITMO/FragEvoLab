@@ -1,6 +1,8 @@
-# FragEvoLab 3.2.0
+# FragEvoLab 3.3.0
 
-Version 3.2.0 adds evaluation budgets, random parent selection, serial replicates and search metrics.
+Version 3.3.0 adds [chemical filters and diversity analysis](docs/chemical-quality.md). All new filters are off by default.
+
+Version 3.2.0 added evaluation budgets, random parent selection, serial replicates and search metrics.
 See the [benchmark guide](docs/benchmarking.md) and [example configuration](examples/benchmark.json).
 
 <p align="center">
@@ -8,7 +10,7 @@ See the [benchmark guide](docs/benchmarking.md) and [example configuration](exam
 </p>
 
 <p align="center">
-  <a href="https://github.com/Kirill-K-ITMO/FragEvoLab/tree/main"><img src="https://img.shields.io/badge/version-3.2.0-285943" alt="Version 3.2.0"></a>
+  <a href="https://github.com/Kirill-K-ITMO/FragEvoLab/tree/main"><img src="https://img.shields.io/badge/version-3.3.0-285943" alt="Version 3.3.0"></a>
   <a href="#1-requirements"><img src="https://img.shields.io/badge/Python-3.12-3776AB" alt="Python 3.12"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-285943" alt="MIT license"></a>
 </p>

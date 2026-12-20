@@ -1,10 +1,11 @@
 """Shared, side-effect-free validation of supported ligand graphs."""
 from rdkit import Chem
+from src.core.structure import parse_structure
 
 def validated_molecule(smiles):
     if not isinstance(smiles, str):
         raise ValueError("SMILES must be a string")
-    mol = Chem.MolFromSmiles(smiles.strip())
+    mol = parse_structure(smiles)
     if mol is None or mol.GetNumAtoms() == 0:
         raise ValueError("Invalid or empty SMILES")
     if mol.GetStereoGroups():

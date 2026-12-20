@@ -3,7 +3,7 @@ message: >-
   If you use FragEvoLab in your work, please cite it using these metadata.
 type: software
 title: "FragEvoLab: evolutionary molecular generation and docking"
-version: "3.2.0"
+version: "3.3.0"
 authors:
   - family-names: "Karkhanin"
     given-names: "Kirill V."

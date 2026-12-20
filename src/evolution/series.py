@@ -14,7 +14,9 @@ from src.evolution.engine import EvolutionaryGenerator
 
 _MAX_SEED = 2_147_483_647
 _METRICS = ("evaluations", "best_fitness", "mean_top10", "auc_top10",
-            "total_dockings", "cache_hits", "elapsed_seconds")
+            "total_dockings", "cache_hits", "elapsed_seconds", "quality_rejections",
+            "archive_internal_diversity", "archive_scaffold_diversity", "archive_novelty_vs_input",
+            "archive_median_qed", "archive_median_sa_score", "archive_pains_flagged")
 
 
 def _validate_seeds(seeds):
@@ -71,7 +73,7 @@ def validate_series_docking(config, docker, seeds):
 def _statistics(rows):
     summary = {}
     for metric in _METRICS:
-        values = [row[metric] for row in rows if row[metric] is not None]
+        values = [row[metric] for row in rows if row.get(metric) is not None]
         if metric == "auc_top10":
             intervals = {(row["auc_start_evaluation"], row["evaluations"])
                          for row in rows if row[metric] is not None}
@@ -120,8 +122,19 @@ def run_series(project_root, initial_csv, docker, calculator, config, seeds):
             start = perf_counter()
             report = EvolutionaryGenerator(project_root).run_evolution(
                 initial_csv, docker, calculator, config=replace(config, seed=seed))
+            quality = report.get("quality", {})
+            archive = quality.get("archive", {})
+            distributions = archive.get("distributions", {})
+            diversity = report.get("diversity", {}).get("archive", {})
             rows.append({
                 "replicate": index, "seed": seed, "elapsed_seconds": perf_counter() - start,
+                "quality_rejections": sum(quality.get("rejections", {}).values()),
+                "archive_internal_diversity": diversity.get("internal_diversity"),
+                "archive_scaffold_diversity": diversity.get("scaffold_diversity"),
+                "archive_novelty_vs_input": archive.get("novelty_vs_input"),
+                "archive_median_qed": distributions.get("qed", {}).get("median"),
+                "archive_median_sa_score": distributions.get("sa_score", {}).get("median"),
+                "archive_pains_flagged": archive.get("pains_flagged"),
                 "auc_start_evaluation": report["benchmark"].get("auc_start_evaluation"),
                 "complete_evaluations": report["benchmark"]["complete_evaluations"],
                 "feasible_evaluations": report["benchmark"]["feasible_evaluations"],

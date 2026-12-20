@@ -41,7 +41,7 @@ def test_empty_report_and_escaped_data(tmp_path):
     text=path.read_text()
     assert '<script>bad()' not in text
     assert '&lt;script&gt;bad()' in text
-    assert '3.2.0' in text
+    assert '3.3.0' in text
     assert 'No data' in text
 
 def test_ascii_banner_at_narrow_width(monkeypatch):
@@ -52,6 +52,6 @@ def test_ascii_banner_at_narrow_width(monkeypatch):
     monkeypatch.setattr(progress_utils,'console',Console(file=out,width=40,color_system=None))
     progress_utils.print_app_header()
     lines=out.getvalue().splitlines()
-    assert 'FragEvoLab 3.2.0' in out.getvalue()
+    assert 'FragEvoLab 3.3.0' in out.getvalue()
     assert all(len(line)<=40 for line in lines)
 

@@ -26,7 +26,7 @@ def fingerprint(config, docker):
     if Path(engine_path).is_file(): inputs["engine"] = hashlib.sha256(Path(engine_path).read_bytes()).hexdigest()
     source_root = Path(__file__).parent.parent
     source_files = sorted(Path(__file__).parent.glob("*.py")) + [source_root/n for n in (
-        "preparation/ligands.py", "preparation/validation.py", "docking/vina.py", "core/calculation_cache.py",
+        "preparation/ligands.py", "preparation/validation.py", "docking/vina.py", "core/calculation_cache.py", "core/structure.py",
         "docking/affinity.py", "core/cpu_budget.py", "preparation/inputs.py")]
     values["cpu_budget"] = docker.cpu_pool.total
     options = {k:getattr(docker,k,None) for k in ("seed","cpu","timeout")}

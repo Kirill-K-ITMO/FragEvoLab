@@ -21,13 +21,9 @@ except ImportError:
     print("Warning: RDKit is not installed. Descriptors will not be calculated.")
 
 try:
-    from rdkit.Chem import RDConfig
-    import os
-    import sys
-    sys.path.append(os.path.join(RDConfig.RDContribDir, 'SA_Score'))
-    import sascorer
+    from rdkit.Contrib.SA_Score import sascorer
     SA_AVAILABLE = True
-except:
+except ImportError:
     SA_AVAILABLE = False
     print("Warning: SA Score is unavailable.")
 

@@ -62,6 +62,9 @@ def check_run(root, *, config=None, seeds=None, resume=None, proteins=None,
     if config is not None:
         try:
             config = config.effective()
+            from src.evolution.quality import check_available
+            check_available()
+            report.summary['Additional chemical filters'] = config.quality_filters or 'off'
             if replicate_seeds is not None:
                 report.summary['Replicates'] = len(replicate_seeds)
             report.summary['Evaluation limit per run'] = config.max_evaluations or 'unlimited'
@@ -147,7 +150,7 @@ def check_run(root, *, config=None, seeds=None, resume=None, proteins=None,
                 raise ValueError('The CSV or molecule selection is empty')
             from src.core.calculation_cache import molecule_identity
             from src.evolution.validation import MolecularConstraints
-            constraints = MolecularConstraints(config.max_mw,config.max_logp,config.min_nitrogen) if config else None
+            constraints = MolecularConstraints.from_config(config) if config else None
             seen, excluded = set(), []
             for name, smiles in rows:
                 try:
@@ -161,6 +164,10 @@ def check_run(root, *, config=None, seeds=None, resume=None, proteins=None,
                     if canonical in seen:
                         excluded.append(f'{name}: duplicate')
                     seen.add(canonical)
+                except RuntimeError:
+                    if config:
+                        raise
+                    report.errors.append(f'{name}: molecule validation failed')
                 except Exception as error:
                     message=f'{name}: {error}'
                     if config: excluded.append(message)

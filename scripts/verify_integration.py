@@ -110,6 +110,8 @@ def main(argv=None):
                 'identical_search_state': all(first_state[key] == repeat_state[key] for key in
                     ('rng', 'attempts', 'population', 'bank', 'operators', 'validation')),
                 'identical_benchmark': first['benchmark'] == repeat['benchmark'],
+                'identical_quality': first['quality'] == repeat['quality'],
+                'identical_diversity': first['diversity'] == repeat['diversity'],
                 'evaluation_count': first['benchmark']['evaluations'] == len(first_state['archive'])
                     and (config.max_evaluations is None or len(first_state['archive']) <= config.max_evaluations),
                 'repeat_uses_cache': repeat['total_dockings'] == 0 and repeat['cache_hits'] > 0,

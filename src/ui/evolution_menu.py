@@ -7,6 +7,13 @@ from src.evolution.reweight import reweight
 from src.evolution.series import parse_series, run_series
 
 HELP = {
+ 'exclude_pains': 'Reject any RDKit PAINS A/B/C alert before docking (true / false)',
+ 'max_sa_score': 'Maximum synthetic accessibility score, 1 to 10, or null to disable',
+ 'min_qed': 'Minimum QED, 0 to 1, or null to disable',
+ 'max_tpsa': 'Maximum topological polar surface area in square angstroms, or null',
+ 'max_hbd': 'Maximum hydrogen bond donors, or null',
+ 'max_hba': 'Maximum hydrogen bond acceptors, or null',
+ 'max_rotatable_bonds': 'Maximum rotatable bonds, or null',
  'selection_mode': '"fitness" or "random" (no elites or adaptive sampling)',
  'max_evaluations': 'Unique structures including G0, or null for unlimited',
  'replicates': 'Number of serial runs. Must match the explicit seeds list if present.',
@@ -40,7 +47,9 @@ def edit_config(console, config, series_options=None):
             "Receptors and selection": ["targets", "off_targets", "penalty_strength", "target_aggregation"],
             "Population and generations": ["population_size", "generations", "parent_count", "elite_fraction", "max_attempts_per_slot"],
             "Mutations and adaptation": ["mutation_fraction", "level_probabilities", "atom_probabilities", "mutation_steps", "adaptive_fragments", "adaptive_operators", "exploration", "prior_strength", "reward_scale", "min_operator_observations"],
-            "Molecular constraints": ["max_similarity", "max_mw", "max_logp", "min_nitrogen"]}
+            "Molecular constraints": ["max_similarity", "max_mw", "max_logp", "min_nitrogen"],
+            "Chemical filters before docking": ["exclude_pains", "max_sa_score", "min_qed", "max_tpsa",
+                                                 "max_hbd", "max_hba", "max_rotatable_bonds"]}
         listed = {key for group in groups.values() for key in group}
         groups["Docking and reproducibility"] = [key for key in keys if key not in listed]
         for title, group in groups.items():
